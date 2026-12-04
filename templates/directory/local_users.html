@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Local users · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Local users</h1><p class="muted">Manage network identities stored in TACO.</p></div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'local_preview' %}">Preview access</a>
+    <a class="button primary" href="{% url 'local_user_new' %}">Add user</a>
+  </div>
+</header>
+<section class="card table-card stacked-card">
+  <div class="section-heading"><h2>Users</h2></div>
+  {% if identities %}
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Local users">
+    <table aria-label="Local users">
+      <thead><tr><th scope="col">User</th><th scope="col">Groups</th><th scope="col">Status</th>{% if user.is_superuser %}<th scope="col">Wi-Fi PSK</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for identity in identities %}
+        <tr>
+          <td>
+            <strong><a class="table-link" href="{% url 'local_user_edit' identity.pk %}">{{ identity.display_name }}</a></strong>
+            <div class="muted">{{ identity.username }}{% if identity.email %} · {{ identity.email }}{% endif %}</div>
+          </td>
+          <td>{% for group in identity.groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
+          <td>{% if identity.enabled %}<span class="status succeeded">Enabled</span>{% else %}<span class="status neutral">Disabled</span>{% endif %}</td>
+          {% if user.is_superuser %}
+          <td>
+            {% if identity.has_psk and identity.enabled %}
+            <div class="inline-key" data-inline-psk="{% url 'reveal_local_psk' identity.pk %}">
+              {% csrf_token %}
+              <div class="inline-key-actions">
+                <input id="psk-{{ identity.pk }}" type="text" value="••••••••" readonly
+                       aria-label="PSK for {{ identity.display_name }}" autocomplete="off" spellcheck="false">
+                <button class="button secondary inline-key-toggle" type="button" aria-pressed="false"
+                        aria-label="Reveal PSK for {{ identity.display_name }}"
+                        aria-controls="psk-{{ identity.pk }}" title="Reveal PSK" hidden>
+                  <span class="psk-eye" aria-hidden="true"><i></i></span>
+                </button>
+                <a class="table-link" href="{% url 'local_psk' identity.pk %}">Manage</a>
+              </div>
+              <p class="muted" role="status"></p>
+            </div>
+            {% else %}
+            <a class="table-link" href="{% url 'local_psk' identity.pk %}">{% if identity.has_psk %}Manage PSK{% else %}Set up PSK{% endif %}</a>
+            {% endif %}
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="table-empty muted">No local users yet.</p>
+  {% endif %}
+</section>
+{% if user.is_superuser and identities %}
+<script src="{% static 'inline-psk.js' %}" defer></script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Infrastructure · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>{% if target %}Capacity preview{% else %}Offline placement{% endif %}</h1><p class="muted">{% if target %}{{ target.name }} · {{ target.profile }}{% else %}Preview where new Wi-Fi keys can fit on a FortiGate MPSK profile.{% endif %}</p></div>
+  {% if target %}<a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Back to policies</a>{% else %}<a class="button secondary" href="{% url 'infrastructure' %}">Back to FortiGates</a>{% endif %}
+</header>
+{% if target %}
+<form method="get" class="source-picker">
+  <div>
+    <label for="capacity-policy">Load settings from a saved policy</label>
+    <select id="capacity-policy" name="policy">
+      <option value="">Select a policy</option>
+      {% for saved_policy in policies %}
+      <option value="{{ saved_policy.pk }}" {% if saved_policy.pk == policy.pk %}selected{% endif %}>{{ saved_policy.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="button secondary" type="submit">Load settings</button>
+</form>
+  {% if policy %}
+  <p class="notice">Previewing {{ policy.name }} · {{ policy.group_label }}. Adjust values below to test another scenario.</p>
+  {% endif %}
+  {% if missing_groups %}
+  <p class="notice" role="alert">The scan no longer includes {{ missing_groups|join:", " }}. Edit the policy to review its approved groups before previewing it.</p>
+  {% endif %}
+{% endif %}
+<div class="connection-layout">
+  <form method="post" enctype="multipart/form-data" class="card editor stack">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for title, fields in form.sections %}
+    <fieldset class="placement-section">
+      <legend>{{ title }}</legend>
+      {% for field in fields %}
+      {% if field.name == "allow_create" %}
+      <div><label class="check">{{ field }} {{ field.label }}</label>{{ field.errors }}</div>
+      {% elif target and field.name == "approved_groups" %}
+      <fieldset class="group-options"><legend>{{ field.label }}</legend>{{ field }}{{ field.errors }}</fieldset>
+      {% else %}
+      <div>{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<p class="muted">{{ field.help_text }}</p>{% endif %}</div>
+      {% endif %}
+      {% endfor %}
+    </fieldset>
+    {% endfor %}
+    <div><button type="submit" class="button primary">Check capacity</button></div>
+  </form>
+  <aside class="card directory-guide">
+    <h2>Planning a FortiGate target</h2>
+    <p class="muted">{% if target %}Review the latest scanned inventory and select which groups can receive keys.{% else %}Upload inventory from the read-only discovery command, or leave it blank to model an empty profile.{% endif %} Use confirmed capacity for the controller, VDOM, and profile.</p>
+    <p class="muted">For example, if 5,000 keys are already on the controller and you expect 1,000 new users with one key each, enter 1,000.</p>
+    {% if target %}<p><a href="{% url 'infrastructure' %}">Back to FortiGates</a></p>{% endif %}
+  </aside>
+</div>
+{% if plan %}
+<section class="card table-card">
+  <div class="section-heading">
+    <div><h2>Placement preview</h2><p class="muted">{{ plan.unplaced }} keys could not be placed</p></div>
+  </div>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Placement preview">
+    <table>
+      <thead><tr><th scope="col">MPSK group</th><th scope="col">Action</th><th scope="col">Existing keys</th><th scope="col">Keys to add</th></tr></thead>
+      <tbody>
+      {% for group in plan.groups %}
+        <tr><td>{{ group.name }}</td><td>{% if group.create %}Propose group{% else %}Use existing group{% endif %}</td><td>{{ group.existing }}</td><td>{{ group.add }}</td></tr>
+      {% empty %}
+        <tr><td colspan="4" class="muted">No eligible capacity with these settings.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

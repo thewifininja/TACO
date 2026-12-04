@@ -1,0 +1,115 @@
+x-application: &application
+  image: ${TACO_IMAGE:-taco:local}
+  init: true
+  environment: &application-environment
+    TACO_SECRET_KEY_FILE: /run/secrets/django_key
+    POSTGRES_PASSWORD_FILE: /run/secrets/database_password
+    TACO_ALLOWED_HOSTS: ${TACO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+    TACO_TRUSTED_ORIGINS: ${TACO_TRUSTED_ORIGINS:-}
+    TACO_HTTPS: ${TACO_HTTPS:-0}
+    TACO_BIND_IP: ${TACO_BIND_IP:-127.0.0.1}
+    TACO_GOOGLE_CUSTOMER: ${TACO_GOOGLE_CUSTOMER:-}
+  secrets:
+    - django_key
+    - database_password
+  networks:
+    - database
+
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: taco
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+      - database_password
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./docker/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d taco"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - database
+
+  migrate:
+    <<: *application
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *application
+    build: .
+    environment:
+      <<: *application-environment
+      TACO_FORTIGATE_KEY_FILE: /run/secrets/fortigate_key
+      TACO_PSK_KEY_FILE: /run/secrets/psk_key
+      TACO_DIRECTORY_KEY_FILE: /run/secrets/directory_key
+    secrets:
+      - django_key
+      - database_password
+      - fortigate_key
+      - psk_key
+      - directory_key
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${TACO_BIND_IP:-127.0.0.1}:${TACO_PORT:-8000}:8000"
+    networks:
+      - ingress
+      - database
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/healthz/', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    stop_grace_period: 35s
+
+  worker:
+    <<: *application
+    environment:
+      <<: *application-environment
+      TACO_DIRECTORY_KEY_FILE: /run/secrets/directory_key
+    secrets:
+      - django_key
+      - database_password
+      - directory_key
+    networks:
+      - database
+      - directory-egress
+    restart: unless-stopped
+    command: ["python", "manage.py", "runworker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+secrets:
+  django_key:
+    file: ./secrets/django_key
+  postgres_password:
+    file: ./secrets/postgres_password
+  database_password:
+    file: ./secrets/database_password
+  fortigate_key:
+    file: ./secrets/fortigate_key
+  psk_key:
+    file: ./secrets/psk_key
+  directory_key:
+    file: ./secrets/directory_key
+
+volumes:
+  postgres:
+
+networks:
+  ingress:
+  directory-egress:
+  database:
+    internal: true

@@ -1,0 +1,11 @@
+services:
+  worker:
+    environment:
+      TACO_GOOGLE_SUBJECT: ${TACO_GOOGLE_SUBJECT:?Set the Workspace delegated administrator email}
+      TACO_GOOGLE_KEY_FILE: /run/secrets/google_key
+    secrets:
+      - google_key
+
+secrets:
+  google_key:
+    file: ./secrets/google-workspace.json

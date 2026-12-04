@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Page not found · TACO{% endblock %}
+{% block content %}
+<section class="card empty">
+  <h1>Page not found</h1>
+  <p class="muted">Check the address or return to the directory.</p>
+  <a class="button secondary" href="{% url 'directory' %}">Go to directory</a>
+</section>
+{% endblock %}

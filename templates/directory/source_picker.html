@@ -1,0 +1,12 @@
+<form method="get" class="source-picker">
+  <div>
+    <label for="directory-source">Directory source</label>
+    <select id="directory-source" name="source">
+      <option value="" {% if not connection %}selected{% endif %}>{{ default_source_label }}</option>
+      {% for candidate in connections %}
+      <option value="{{ candidate.source }}" {% if candidate.pk == connection.pk %}selected{% endif %}>{{ candidate.name }}{% if not candidate.enabled %} (disabled){% endif %}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <button class="button secondary" type="submit">Open source</button>
+</form>

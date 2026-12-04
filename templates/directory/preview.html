@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Policy preview · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Policy preview</h1><p class="muted">Test which users match a group or OU rule against the latest synced data.</p></div>
+  <a class="button secondary" href="{% url 'local_preview' %}">Preview local users</a>
+</header>
+{% if connections %}{% include "directory/source_picker.html" %}{% endif %}
+{% if form %}
+<form class="card rule" method="post">
+  {% csrf_token %}
+  {{ form.revision }}
+  {{ form.non_field_errors }}
+  <div class="rule-grid">
+    <div>{{ form.group.label_tag }}{{ form.group }}{{ form.group.errors }}</div>
+    <div>{{ form.org_unit.label_tag }}{{ form.org_unit }}{{ form.org_unit.errors }}</div>
+    <div>{{ form.match_mode.label_tag }}{{ form.match_mode }}{{ form.match_mode.errors }}</div>
+  </div>
+  <div class="rule-actions">
+    <label class="check">{{ form.include_descendants }} Include child OUs</label>
+    <button class="button primary" type="submit">Run preview</button>
+  </div>
+</form>
+{% include "directory/policy_results.html" %}
+{% else %}
+<section class="card empty"><h2>Sync the directory first</h2><p class="muted">A successful sync provides the groups and OUs used to build a rule.</p><a class="button secondary" href="{{ overview_url }}">Open source</a></section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,33 @@
+# Local tool state
+/.agents/
+/.aws/
+/.codex/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+/secrets/
+*.pem
+*.key
+/compose.override.yaml
+/compose.override.yml
+
+# Python environments, caches, and build output
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Local application data and backups
+*.sqlite3
+/backups/
+
+/staticfiles/

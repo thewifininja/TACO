@@ -1,0 +1,66 @@
+# Architecture and pilot scope
+
+## Application
+
+The proposed stack is Python, Django, and PostgreSQL. Use a modular monolith with separate services for identity sync, policy, credentials, infrastructure, reconciliation, jobs, and administrative access. Persist identity and policy state so a preview can identify the input revision it used.
+
+## Operator interface
+
+Every browser-facing screen belongs to the custom TACO interface, including sign-in, administrative workflows, and operator-facing errors. Django supplies internal services such as routing, authentication, authorization, sessions, CSRF protection, and database access. Leave `django.contrib.admin` uninstalled and register no Django admin routes in any environment.
+
+Use server-rendered TACO templates with custom HTML and CSS for the pilot. They ship in the same application image and work with Django's session and form handling. Add small JavaScript enhancements where they simplify a workflow. Start with sign-in, directory connection status, sync history, and a group and OU policy preview that explains each match.
+
+First startup prompts for an administrator username and password on the local console. Browser setup requires the loopback bind setting and a localhost request, with reverse proxy HTTPS mode disabled until initialization is complete. The application creates the administrator and records setup completion in one transaction. The database marker keeps browser setup closed even if the operator account is later deleted.
+
+## Deployment
+
+The Compose deployment uses one application image used for web, worker, and one-time migrations. PostgreSQL uses a persistent volume and a private connection. Only the web service is exposed through the operator's HTTPS ingress. Mount deployment secrets separately from the image. The default deployment uses mock data. The worker has outbound connectivity. UI-managed Google credentials are encrypted with a local directory key mounted only into the web service and worker. A Compose override still supports the existing deployment-managed Google connection. The release workflow verifies the stack and publishes versioned images to GitHub Container Registry on tags.
+
+## External directory connections
+
+Support independent external connections running side by side. A school could sync staff from Google Workspace and students from Microsoft Entra ID, then apply a distinct policy to each. Keep the connection identity, adapter type, provider tenant, secret reference, schedule, and sync health at the connection boundary. Each connection has its own last complete snapshot. An outage or deletion in one connection affects only its snapshot and policy scope.
+
+Identify imported users, groups, and OUs by connection and provider object ID. Names and emails are display and search attributes. Where records overlap across connections, any account linking must be explicit. Adapters advertise the capabilities they support, so rules can use Google OUs where available and use groups for a provider that exposes a different organizational model.
+
+Administrators can add and manage multiple Google Workspace connections from the Remote User Sources table and source-type picker. A persistent connection has a stable UUID, an immutable provider customer ID, and an encrypted service account key. The worker dispatches queued work by connection, and the source details and Policy Preview select the relevant source. Remote Users reads the latest successful sync per source, with optional source and name/email filters. Sample data is selected explicitly and stays outside the configured-source list. Disabling a connection or editing its credentials invalidates active syncs and retains the last successful snapshot. Scheduled syncs and additional adapters are future work.
+
+## Google Workspace pilot
+
+Google Workspace is the first identity provider. The initial workflow is read-only directory sync and an eligibility preview.
+
+- Import users, groups, memberships, and OUs. Scope identifiers to the provider connection. Resolve user OU paths against the imported OU hierarchy and store policy selections by Google resource ID.
+- Support group-only and OU-only policies and explicit any/all matching when both are present. Make inclusion of child OUs an explicit setting. Exclude suspended users by default.
+- Operators request manual full syncs from the custom UI. The worker claims durable requests with a six-minute lease that another worker can reclaim on expiry and publishes normalized identities, groups, memberships, and OU rows in one transaction. Publish only a complete snapshot. Keep the last successful data available when a sync fails and surface the failed run.
+- The pilot evaluates direct group membership. Confirm whether the intended access groups require nested membership before enabling downstream access changes.
+- The Google adapter uses read-only Directory API scopes and a service account with domain-wide delegation. Keep the service account key outside the image and repository. See the [deployment guide](deployment.md) for setup.
+- Use mocks to exercise policy previews and failure handling before connecting a live directory.
+
+## Local directory
+
+Store manually managed network identities and local groups in their own tables. Local usernames and group names are unique regardless of case. Local group memberships are editable and disabled local identities remain available for review. Local previews evaluate enabled status and direct group membership from current records. Administrator accounts and external directory snapshots have separate lifecycles.
+
+## User groups
+
+Local groups have manually managed membership through the Local Users editor. Remote group definitions reference one persistent remote directory connection. TACO-defined remote groups are separate from groups imported in directory snapshots. Each remote group can save one source group or OU mapping, using a provider object ID. Preview lists changes to membership, and applying a signed preview updates only the selected group with an audit event. Application requires the latest sync to have succeeded and rejects stale previews or missing selectors. A named sample connection exercises the same workflow without a live tenant.
+
+## Credentials
+
+The credentials module stores one current WPA2 key per enabled local identity in the pilot, either manually entered or randomly generated from operator-selected length bounds and character sets. It binds authenticated ciphertext to that identity and stores the encryption key outside PostgreSQL. Only the web process receives the key mount. Key writes compare the submitted revision under a lock to prevent stale or duplicate replacements. An explicit reveal writes an audit event before sending the uncached response.
+
+## Later milestones
+
+Confirm credential scope, secure handoff, and removal timing before extending pilot credential issuance to synced users. Validate FortiGate capabilities, API write boundaries, ownership, and revocation behavior in a lab before enabling infrastructure writes. Keep deployment mappings separate from credential issuance so changing a destination can reuse an existing credential.
+
+### Proposed FortiGate placement
+
+Map a TACO access policy to an infrastructure target and access settings. The FortiGate adapter resolves those settings to a controller, VDOM, wireless profile, and one or more MPSK groups with the assigned VLAN. TACO user group membership and logical credential identity stay independent of physical placement. If Staff and Students both match for the same Wi-Fi scope, policy precedence selects one access result before placement.
+
+For the pilot, discover administrator-created profiles and groups, then require the operator to select their write scope. Let TACO manage only attributable entries inside that scope. Explore opt-in creation of additional TACO-owned groups under an approved profile once creation, permissions, and update granularity are validated against the target FortiOS. Existing groups discovered during onboarding do not automatically grant write permission. [FortiOS MPSK profile CLI reference](https://docs.fortinet.com/document/fortigate/7.4.0/cli-reference/172620/config-wireless-controller-mpsk-profile)
+
+If one logical access class needs multiple physical groups, persist the per-credential placement. Use existing capacity for new entries and propose additional groups when necessary. Keep the same VLAN across a class’s groups and avoid moving existing entries during routine syncs. Capacity checks should combine pending reservations, existing entries, operator headroom, and applicable limits for the parent, VDOM, and system. Validate actual model and firmware limits before making assumptions about scale. When capacity is exhausted or unknown, report it in the preview and leave the proposed entries pending. [FortiOS table limits](https://docs.fortinet.com/document/fortigate/7.6.6/administration-guide/618565/print-tablesize)
+
+Read-only inventory discovery and the offline placement estimator are available for lab validation. Discovery reads the FortiOS profile collection and emits group names, VLANs, and counts. The estimator accepts confirmed capacity constraints and models additional entries in approved groups and optionally proposed new groups. Infrastructure stores FortiGate connections, selected profiles, and deployment policies. Each policy binds one local or remote TACO group to an address, VDOM, profile, and VLAN with operator-selected placement constraints. Dry-run inputs are separate from saved policy values. Its setup separates connection settings from profile discovery or explicit empty profile creation. Profile selection leads to deployment policies. Capacity planning is an optional tool outside the setup flow. API tokens are encrypted with a separate deployment key. The live profile creation flow uses a create-only request after scanning for name collisions. Profile attachment, group and PSK writes, and rollout approval remain pending.
+
+### Open policy decision
+
+A remote identity can belong to several TACO groups. For automated issuance, the proposed key is the stable identity and an explicit credential scope. The PSK sync preview currently resolves candidate policies within one target profile using explicit priority. Equal top priorities produce a conflict. Local users are matched by database ID and remote users by directory connection and stable provider ID. The preview reads eligibility and key status without issuing credentials. Finish defining scope and rotation before enforcing uniqueness in the remote credential model.

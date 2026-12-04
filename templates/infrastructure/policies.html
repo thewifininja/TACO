@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Deployment policies · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Deployment policies</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p></div>
+  <a class="button secondary" href="{% url 'fortigate_profile' target.pk %}">Back to profiles</a>
+</header>
+<section class="card table-card stacked-card">
+  <div class="section-heading">
+    <h2>Saved policies</h2>
+    <div class="actions">
+      <a class="button secondary" href="{% url 'fortigate_sync_preview' target.pk %}">Preview PSK sync</a>
+      <a class="button primary" href="{% url 'deployment_policy_new' target.pk %}">Add policy</a>
+    </div>
+  </div>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Saved deployment policies">
+    <table>
+      <thead><tr><th scope="col">Policy</th><th scope="col">TACO user group</th><th scope="col">VLAN</th><th scope="col">Priority</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+      {% for saved_policy in policies %}
+        <tr><td>{{ saved_policy.name }}</td><td>{{ saved_policy.group_label }}</td><td>{{ saved_policy.vlan }}</td><td>{{ saved_policy.priority }}</td><td>
+          <div class="actions">
+            <a href="{% url 'deployment_policy_edit' target.pk saved_policy.pk %}" class="table-link">Edit</a>
+          </div>
+        </td></tr>
+      {% empty %}
+        <tr><td colspan="5" class="muted">No policies saved for this profile.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<p class="muted"><a href="{% url 'fortigate_placement' target.pk %}">Capacity planning</a> · Optional estimates for new keys.</p>
+{% endblock %}

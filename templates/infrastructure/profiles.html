@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}MPSK profile · TACO{% endblock %}
+{% block content %}
+{% include "infrastructure/steps.html" with current_step=2 %}
+<header class="page-heading">
+  <div><h1>MPSK profile</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }}</p></div>
+  <a class="button secondary" href="{% url 'fortigate_connection' target.pk %}">Edit connection</a>
+</header>
+{% if target.skip_certificate_validation %}<p class="notice">Certificate validation is off for this FortiGate.</p>{% endif %}
+{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+<div class="connection-layout">
+  <section class="card editor stack">
+    <h2>Use an existing profile</h2>
+    <form method="post">
+      {% csrf_token %}
+      <button class="button secondary" type="submit" name="action" value="scan">Scan FortiGate</button>
+    </form>
+    {% if target.scanned_at %}
+      <p class="muted">Last scan {{ target.scanned_at|date:"M j, Y · H:i T" }}{% if target.inventory.version %} · FortiOS {{ target.inventory.version }}{% endif %}</p>
+      {% if target.inventory.profiles %}
+        <form class="stack" method="post">
+          {% csrf_token %}
+          <div><label for="id_profile">Discovered MPSK profiles</label>
+            <select id="id_profile" name="profile" required>
+              <option value="">Select a profile</option>
+              {% for profile in target.inventory.profiles %}
+              <option value="{{ profile.name }}" {% if profile.name == target.profile %}selected{% endif %}>{{ profile.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div><button class="button primary" type="submit" name="action" value="select">Use profile</button></div>
+        </form>
+      {% else %}<p class="muted">No MPSK profiles were found in this VDOM.</p>{% endif %}
+    {% endif %}
+  </section>
+  <section class="card editor stack">
+    <h2>Create a new profile</h2>
+    <p class="muted">Creates an empty MPSK profile on the FortiGate. You can select it after scanning. The token needs permission to create profiles.</p>
+    <form class="stack" method="post">
+      {% csrf_token %}
+      <div>{{ form.name.label_tag }}{{ form.name }}{{ form.name.errors }}</div>
+      <div><label class="check">{{ form.confirm }} {{ form.confirm.label }}</label>{{ form.confirm.errors }}</div>
+      <div><button class="button secondary" type="submit" name="action" value="create">Create profile on FortiGate</button></div>
+    </form>
+  </section>
+</div>
+<a class="button secondary" href="{% url 'infrastructure' %}">Back to FortiGates</a>
+{% endblock %}

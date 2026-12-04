@@ -1,0 +1,49 @@
+from django.contrib.auth.views import LogoutView
+from django.urls import path
+
+from accounts.setup import provision_administrator
+from credentials.views import local_psk, reveal_local_psk
+from directory import group_views, local_views
+from directory import views as directory
+from infrastructure import views as infrastructure
+from taco.views import OperatorLogin, health
+
+urlpatterns = [
+    path("", directory.overview, name="directory"),
+    path("infrastructure/", infrastructure.infrastructure, name="infrastructure"),
+    path("infrastructure/placement/", infrastructure.placement_preview, name="placement_preview"),
+    path("infrastructure/fortigate/new/", infrastructure.target_connection, name="fortigate_new"),
+    path("infrastructure/fortigate/<uuid:pk>/connection/", infrastructure.target_connection, name="fortigate_connection"),
+    path("infrastructure/fortigate/<uuid:pk>/profile/", infrastructure.target_profile, name="fortigate_profile"),
+    path("infrastructure/fortigate/<uuid:pk>/placement/", infrastructure.placement_preview, name="fortigate_placement"),
+    path("infrastructure/fortigate/<uuid:pk>/sync-preview/", infrastructure.sync_preview, name="fortigate_sync_preview"),
+    path("infrastructure/fortigate/<uuid:pk>/policies/", infrastructure.target_policies, name="fortigate_policies"),
+    path("infrastructure/fortigate/<uuid:pk>/policies/new/", infrastructure.deployment_policy, name="deployment_policy_new"),
+    path("infrastructure/fortigate/<uuid:pk>/policies/<int:policy_pk>/", infrastructure.deployment_policy, name="deployment_policy_edit"),
+    path("remote-users/", directory.remote_users, name="remote_users"),
+    path("directory/connections/add/", directory.add_connection, name="directory_connection_add"),
+    path("directory/connections/sample/new/", directory.edit_connection, {"provider": "mock"}, name="directory_sample_new"),
+    path("directory/connections/new/", directory.edit_connection, name="directory_connection_new"),
+    path("directory/connections/<uuid:pk>/", directory.edit_connection, name="directory_connection_edit"),
+    path("sync/", directory.request_sync, name="sync"),
+    path("policy/", directory.preview, name="preview"),
+    path("policy/local/", local_views.local_preview, name="local_preview"),
+    path("local-users/", local_views.local_users, name="local_users"),
+    path("local-users/new/", local_views.local_user_edit, name="local_user_new"),
+    path("local-users/<int:pk>/", local_views.local_user_edit, name="local_user_edit"),
+    path("local-users/<int:pk>/psk/", local_psk, name="local_psk"),
+    path("local-users/<int:pk>/psk/reveal/", reveal_local_psk, name="reveal_local_psk"),
+    path("user-groups/", group_views.user_groups, name="user_groups"),
+    path("user-groups/add/", group_views.add_group, name="group_add"),
+    path("user-groups/local/new/", group_views.local_group_edit, name="local_group_new"),
+    path("user-groups/local/<int:pk>/", group_views.local_group_edit, name="local_group_edit"),
+    path("user-groups/remote/new/", group_views.remote_group_edit, name="remote_group_new"),
+    path("user-groups/remote/<int:pk>/membership/", group_views.remote_membership, name="remote_group_membership"),
+    path("user-groups/remote/<int:pk>/", group_views.remote_group_edit, name="remote_group_edit"),
+    path("local-users/groups/new/", group_views.local_group_edit),
+    path("local-users/groups/<int:pk>/", group_views.local_group_edit),
+    path("sign-in/", OperatorLogin.as_view(), name="login"),
+    path("setup/", provision_administrator, name="setup"),
+    path("sign-out/", LogoutView.as_view(), name="logout"),
+    path("healthz/", health, name="health"),
+]

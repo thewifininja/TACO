@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Local policy preview · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Local policy preview</h1><p class="muted">See who qualifies among your local users.</p></div>
+  <a class="button secondary" href="{% url 'preview' %}">Preview synced directory</a>
+</header>
+<form class="card editor stack" method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  <div>{{ form.group.label_tag }}{{ form.group }}{{ form.group.errors }}</div>
+  <div class="actions"><button class="button primary" type="submit">Run preview</button></div>
+</form>
+{% include "directory/policy_results.html" %}
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · TACO{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>{{ title }}</h1></header>
+{% if needs_source %}
+<section class="card editor stack">
+  <p class="muted">Add a remote user source before creating a remote group.</p>
+  <div><a class="button secondary" href="{% url 'directory' %}">Remote User Sources</a></div>
+</section>
+{% else %}
+<form class="card editor stack" method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+  {% endfor %}
+  <div class="actions">
+    <button class="button primary" type="submit">Save group</button>
+    <a class="button secondary" href="{% url 'user_groups' %}">Cancel</a>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

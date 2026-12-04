@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Deployment policy · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div>
+    <h1>{% if policy %}Edit deployment policy{% else %}Add deployment policy{% endif %}</h1>
+    <p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p>
+  </div>
+</header>
+<form method="post" class="card editor stack">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  {{ form.target_context }}{{ form.target_context.errors }}
+  {% for title, fields in form.sections %}
+  <fieldset class="placement-section">
+    <legend>{{ title }}</legend>
+    {% for field in fields %}
+      {% if field.name == "allow_create" %}
+      <div><label class="check">{{ field }} {{ field.label }}</label>{{ field.errors }}</div>
+      {% elif field.name == "approved_groups" %}
+      <fieldset class="group-options"><legend>{{ field.label }}</legend>{{ field }}{{ field.errors }}</fieldset>
+      {% else %}
+      <div>{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<p class="muted">{{ field.help_text }}</p>{% endif %}</div>
+      {% endif %}
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+  <div class="actions">
+    <button type="submit" class="button primary">Save policy</button>
+    <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

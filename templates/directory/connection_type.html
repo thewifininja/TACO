@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Add remote source · TACO{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Add remote source</h1></header>
+<form class="card editor stack" method="get">
+  <div>{{ form.provider.label_tag }}{{ form.provider }}{{ form.provider.errors }}</div>
+  <div class="actions">
+    <button type="submit" class="button primary">Continue</button>
+    <a class="button secondary" href="{% url 'directory' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

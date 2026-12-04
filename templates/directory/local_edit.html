@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · TACO{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>{{ title }}</h1></header>
+<form class="card editor stack" method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+    {% if field.name == "enabled" %}
+    <div><label class="check">{{ field }} {{ field.label }}</label>{{ field.errors }}</div>
+    {% elif field.name == "groups" %}
+    <fieldset class="group-options">
+      <legend>{{ field.label }}</legend>
+      {{ field.errors }}
+      {% if has_groups %}{{ field }}{% else %}<p class="muted">No groups to assign. <a href="{% url 'user_groups' %}">Open User Groups</a></p>{% endif %}
+    </fieldset>
+    {% else %}
+    <div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+    {% endif %}
+  {% endfor %}
+  {% if generation_form %}
+  <fieldset class="placement-section inline-psk">
+    <legend>Wi-Fi PSK</legend>
+    <div class="psk-modes">
+      <label class="check"><input type="radio" name="psk_mode" value="none" {% if psk_mode == "none" %}checked{% endif %}> No key yet</label>
+      <label class="check"><input type="radio" name="psk_mode" value="generate" {% if psk_mode == "generate" %}checked{% endif %}> Generate a key</label>
+      <label class="check"><input type="radio" name="psk_mode" value="manual" {% if psk_mode == "manual" %}checked{% endif %}> Custom key</label>
+    </div>
+    <div class="inline-psk-options inline-psk-generate">
+      {% include "credentials/generation_options.html" with generate_form=generation_form %}
+    </div>
+    <div class="inline-psk-options inline-psk-manual">
+      <div>
+        {{ manual_form.key.label_tag }}{{ manual_form.key }}{{ manual_form.key.errors }}
+        <p class="muted">Use 8–63 printable ASCII characters or exactly 64 hexadecimal digits.</p>
+      </div>
+    </div>
+  </fieldset>
+  {% endif %}
+  <div class="actions">
+    <button class="button primary" type="submit">Save</button>
+    <a class="button secondary" href="{% url 'local_users' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

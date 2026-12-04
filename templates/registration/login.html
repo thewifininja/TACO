@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Sign in · TACO{% endblock %}
+{% block content %}
+<section class="card login">
+  <h1>Sign in</h1>
+  <p class="muted">Use your TACO operator account.</p>
+  <form method="post" class="stack">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    <div>{{ form.username.label_tag }}{{ form.username }}{{ form.username.errors }}</div>
+    <div>{{ form.password.label_tag }}{{ form.password }}{{ form.password.errors }}</div>
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="button primary" type="submit">Sign in</button>
+  </form>
+</section>
+{% endblock %}

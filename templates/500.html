@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Something went wrong · TACO{% endblock %}
+{% block content %}
+<section class="card empty">
+  <h1>Something went wrong</h1>
+  <p class="muted">Try again in a moment.</p>
+  <a class="button secondary" href="{% url 'directory' %}">Go to directory</a>
+</section>
+{% endblock %}

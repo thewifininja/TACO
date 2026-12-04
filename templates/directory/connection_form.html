@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}{% if connection %}Edit directory connection{% elif sample %}Add sample source{% else %}Add Google Workspace{% endif %} · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div>
+    <h1>{% if connection %}Edit connection{% elif sample %}Add sample source{% else %}Add Google Workspace{% endif %}</h1>
+    <p class="muted">{% if sample %}Use sample users, groups, and OUs to test mappings without connecting a tenant.{% else %}Read-only sync of users, groups, and organizational units.{% endif %}</p>
+  </div>
+</header>
+<div class="connection-layout">
+  <form class="card editor stack" method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form %}
+      {% if field.name == "enabled" %}
+      <div><label class="check">{{ field }} {{ field.label }}</label>{{ field.errors }}</div>
+      {% else %}
+      <div>
+        {{ field.label_tag }}{{ field }}{{ field.errors }}
+        {% if field.name == "service_account_key" and connection %}<p class="muted">Leave empty to keep the stored key.</p>{% endif %}
+      </div>
+      {% endif %}
+    {% endfor %}
+    <div class="actions">
+      <button type="submit" class="button primary">Save connection</button>
+      <a class="button secondary" href="{{ cancel_url }}">Cancel</a>
+    </div>
+  </form>
+  {% if not sample %}<aside class="card directory-guide">
+    <h2>Google setup</h2>
+    <ol>
+      <li>Enable the Admin SDK API in Google Cloud.</li>
+      <li>Authorize domain-wide delegation for the service account’s numeric client ID in the Google Admin console. Use these scopes:</li>
+    </ol>
+    <ul class="scope-list">{% for scope in scopes %}<li><code>{{ scope }}</code></li>{% endfor %}</ul>
+    <p class="muted">Use a delegated administrator with read-only directory privileges. After saving, choose <strong>Sync directory</strong> to verify the connection.</p>
+    <p><a href="https://developers.google.com/workspace/guides/create-credentials" target="_blank" rel="noopener noreferrer">Google setup instructions</a></p>
+  </aside>{% endif %}
+</div>
+{% endblock %}

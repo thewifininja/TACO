@@ -1,0 +1,22 @@
+{% if results is not None %}
+<section class="card table-card">
+  <div class="section-heading"><div><h2>{{ eligible_count }} of {{ results|length }} eligible</h2>{% if snapshot %}<p class="muted">Snapshot from {{ snapshot.finished_at|date:"Y-m-d H:i T" }}</p>{% endif %}</div></div>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Eligibility results">
+    <table aria-label="Eligibility results">
+      <thead><tr><th scope="col">Identity</th>{% if not local_directory %}<th scope="col">Organizational unit</th>{% endif %}<th scope="col">Eligibility</th><th scope="col">Reason</th></tr></thead>
+      <tbody>
+      {% for result in results %}
+        <tr>
+          <td><strong>{{ result.identity.display_name }}</strong><br><span class="muted">{% if local_directory %}{{ result.identity.username }}{% else %}{{ result.identity.email }}{% endif %}</span></td>
+          {% if not local_directory %}<td>{{ result.identity.org_unit.path }}</td>{% endif %}
+          <td>{% if result.eligible %}<span class="status succeeded">Eligible</span>{% else %}<span class="status neutral">Ineligible</span>{% endif %}</td>
+          <td>{{ result.reason }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="{% if local_directory %}3{% else %}4{% endif %}">No identities available.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}FortiGate connection · TACO{% endblock %}
+{% block content %}
+{% include "infrastructure/steps.html" with current_step=1 %}
+<header class="page-heading"><div><h1>FortiGate connection</h1><p class="muted">Save the management address and API credentials for this VDOM.</p></div></header>
+<form class="card editor stack" method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div>
+    {% if field.name == "skip_certificate_validation" %}
+    <label class="check">{{ field }} {{ field.label }}</label>{{ field.errors }}
+    {% else %}
+    {{ field.label_tag }}{{ field }}{{ field.errors }}
+    {% endif %}
+    {% if field.help_text %}<p class="muted">{{ field.help_text }}</p>{% endif %}
+  </div>
+  {% endfor %}
+  <div class="actions">
+    <button class="button primary" type="submit">Save and continue</button>
+    <a class="button secondary" href="{% url 'infrastructure' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

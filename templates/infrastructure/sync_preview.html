@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}PSK sync preview · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>PSK sync preview</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p></div>
+  <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Back to policies</a>
+</header>
+<p class="notice">Preview only. An available PSK is stored in TACO. FortiGate deployment is still pending.</p>
+{% if counts %}
+<dl class="metrics card stacked-card">
+  {% for status, count in counts %}
+  <div class="metric"><dt>{{ status }}</dt><dd>{{ count }}</dd></div>
+  {% endfor %}
+</dl>
+{% endif %}
+<section class="card table-card">
+  <div class="section-heading"><h2>Matched users <span class="muted">({{ page.paginator.count }})</span></h2></div>
+  <div class="table-scroll" tabindex="0" role="region" aria-label="PSK sync preview">
+    <table>
+      <thead><tr><th scope="col">User</th><th scope="col">Source</th><th scope="col">Matched policies</th><th scope="col">Selected policy</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+      {% for row in page %}
+      <tr>
+        <td>{{ row.person.name }}<div class="muted">{{ row.person.identifier }}</div></td>
+        <td>{{ row.person.source }}</td>
+        <td>{% for policy in row.matches %}{{ policy.name }} · {{ policy.priority }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td>
+        <td>{% if row.winner %}{{ row.winner.name }} · VLAN {{ row.winner.vlan }}{% else %}—{% endif %}</td>
+        <td>{{ row.status }}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="5" class="muted">No users match the saved policies for this profile.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page.has_other_pages %}
+  <div class="section-heading">
+    {% if page.has_previous %}<a class="button secondary" href="{% querystring page=page.previous_page_number %}">Previous</a>{% endif %}
+    <span class="muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="button secondary" href="{% querystring page=page.next_page_number %}">Next</a>{% endif %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

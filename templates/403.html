@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Access denied · TACO{% endblock %}
+{% block content %}
+<section class="card empty">
+  <h1>Access denied</h1>
+  <p class="muted">Your session may have expired or your account may lack access.</p>
+  <a class="button secondary" href="{% url 'directory' %}">Go to directory</a>
+</section>
+{% endblock %}

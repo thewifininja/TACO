@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Invalid request · TACO{% endblock %}
+{% block content %}
+<section class="card empty">
+  <h1>Invalid request</h1>
+  <p class="muted">Check the address and try again.</p>
+  <a class="button secondary" href="{% url 'directory' %}">Go to directory</a>
+</section>
+{% endblock %}

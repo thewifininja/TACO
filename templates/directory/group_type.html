@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Add group · TACO{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Add group</h1></header>
+<form class="card editor stack" method="get">
+  <div>{{ form.group_type.label_tag }}{{ form.group_type }}{{ form.group_type.errors }}</div>
+  <div class="actions">
+    <button class="button primary" type="submit">Continue</button>
+    <a class="button secondary" href="{% url 'user_groups' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

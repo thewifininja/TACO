@@ -1,0 +1,147 @@
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.db.models import Count
+from django.http import HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_safe
+
+from taco.views import require_operator
+
+from .group_forms import GroupTypeForm, LocalGroupForm, RemoteMembershipRuleForm, RemoteUserGroupForm
+from .local_views import save_form
+from .membership import (
+    MembershipError, apply_preview, available_snapshot, build_plan, matching_snapshot,
+    preview_token, revision_payload,
+)
+from .models import DirectoryConnection, LocalGroup, RemoteGroupRule, RemoteUserGroup
+
+
+@login_required
+@never_cache
+@require_safe
+def user_groups(request):
+    require_operator(request)
+    return render(request, "directory/user_groups.html", {
+        "local_groups": LocalGroup.objects.annotate(member_count=Count("identities")),
+        "remote_groups": RemoteUserGroup.objects.select_related("connection", "rule").defer("connection__encrypted_key").annotate(
+            member_count=Count("members"),
+        ),
+    })
+
+
+@login_required
+@never_cache
+@require_safe
+def add_group(request):
+    require_operator(request)
+    form = GroupTypeForm(request.GET if request.GET else None)
+    if form.is_valid():
+        route = "local_group_new" if form.cleaned_data["group_type"] == "local" else "remote_group_new"
+        return redirect(route)
+    return render(request, "directory/group_type.html", {"form": form})
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def local_group_edit(request, pk=None):
+    require_operator(request)
+    group = get_object_or_404(LocalGroup, pk=pk) if pk is not None else None
+    form = LocalGroupForm(request.POST if request.method == "POST" else None, instance=group)
+    if save_form(form, request, "Local group saved."):
+        return redirect("user_groups")
+    return render(request, "directory/group_edit.html", {
+        "form": form, "title": "Edit local group" if group else "Add local group",
+    })
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def remote_group_edit(request, pk=None):
+    require_operator(request)
+    group = get_object_or_404(RemoteUserGroup, pk=pk) if pk is not None else None
+    form = RemoteUserGroupForm(request.POST if request.method == "POST" else None, instance=group)
+    if save_form(form, request, "Remote group saved."):
+        return redirect("user_groups")
+    return render(request, "directory/group_edit.html", {
+        "form": form, "title": "Edit remote group" if group else "Add remote group",
+        "needs_source": not DirectoryConnection.objects.exists(),
+    })
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def remote_membership(request, pk):
+    require_operator(request)
+    groups = RemoteUserGroup.objects.select_related("connection").defer("connection__encrypted_key")
+    group = get_object_or_404(groups, pk=pk)
+    snapshot = matching_snapshot(group)
+    rule = RemoteGroupRule.objects.filter(group=group).first()
+    form = RemoteMembershipRuleForm(snapshot, rule) if snapshot else None
+    error = None
+
+    if request.method == "POST":
+        action = request.POST.get("action")
+        if action == "save" and snapshot:
+            form = RemoteMembershipRuleForm(snapshot, rule, request.POST)
+            if form.is_valid():
+                data = form.cleaned_data
+                with transaction.atomic():
+                    locked_group = RemoteUserGroup.objects.select_for_update().get(pk=group.pk)
+                    current = RemoteGroupRule.objects.filter(group=locked_group).first()
+                    if current is None:
+                        current = RemoteGroupRule(group=locked_group)
+                    else:
+                        current.revision += 1
+                    current.source_group_id = data["group"].external_id if data["group"] else ""
+                    current.source_ou_id = data["org_unit"].external_id if data["org_unit"] else ""
+                    current.include_descendants = bool(data["org_unit"] and data["include_descendants"])
+                    current.save()
+                messages.success(request, "Mapping saved. Review the preview before applying it.")
+                return redirect("remote_group_membership", pk=pk)
+        elif action == "apply":
+            try:
+                plan = apply_preview(group, request.user, request.POST.get("preview_token", ""))
+            except MembershipError as exc:
+                error = str(exc)
+            else:
+                messages.success(request, f"Membership applied. Added {len(plan.added)} and removed {len(plan.removed)}.")
+                return redirect("remote_group_membership", pk=pk)
+        elif action not in {"save", "apply"}:
+            return HttpResponseBadRequest()
+
+    plan = None
+    token = None
+    blocked = None
+    latest_apply = group.applications.order_by("-pk").first()
+    if rule and snapshot:
+        revision = revision_payload(group, rule, snapshot)
+        try:
+            plan = build_plan(group, rule, snapshot)
+            if available_snapshot(group.connection).pk != snapshot.pk:
+                raise MembershipError("The source changed. Refresh the preview.")
+            if (
+                not latest_apply
+                or latest_apply.snapshot_id != snapshot.pk
+                or latest_apply.rule_revision != rule.revision
+            ):
+                token = preview_token(revision)
+        except MembershipError as exc:
+            blocked = str(exc)
+
+    changes = []
+    if plan:
+        changes = [(identity, label) for label, identities in (
+            ("Add", plan.added), ("Remove", plan.removed), ("Keep", plan.kept),
+        ) for identity in identities]
+    page = Paginator(changes, 50).get_page(request.GET.get("page"))
+    return render(request, "directory/remote_membership.html", {
+        "group": group, "form": form, "snapshot": snapshot, "rule": rule, "plan": plan,
+        "error": error, "blocked": blocked, "preview_token": token, "page": page,
+        "latest_apply": latest_apply, "member_count": group.members.count(),
+    })

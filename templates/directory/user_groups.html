@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}User Groups · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>User Groups</h1><p class="muted">Define groups for local users and connected remote sources.</p></div>
+  <a class="button primary" href="{% url 'group_add' %}">Add group</a>
+</header>
+<section class="card table-card">
+  <div class="table-scroll" tabindex="0" role="region" aria-label="User Groups">
+    <table>
+      <thead><tr><th scope="col">Group</th><th scope="col">Type</th><th scope="col">Source</th><th scope="col">Membership</th></tr></thead>
+      <tbody>
+      {% for group in local_groups %}
+        <tr><td><a class="table-link" href="{% url 'local_group_edit' group.pk %}">{{ group.name }}</a></td><td>Local</td><td>—</td><td>{{ group.member_count }} · Manual</td></tr>
+      {% endfor %}
+      {% for group in remote_groups %}
+        <tr><td><a class="table-link" href="{% url 'remote_group_membership' group.pk %}">{{ group.name }}</a></td><td>Remote</td><td>{{ group.connection.name }} · {{ group.connection.get_provider_display }}</td><td>{% if group.rule %}{{ group.member_count }} applied{% else %}Mapping not configured{% endif %}</td></tr>
+      {% endfor %}
+      {% if not local_groups and not remote_groups %}
+        <tr><td colspan="4" class="muted">No user groups yet.</td></tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
