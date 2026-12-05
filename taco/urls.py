@@ -6,12 +6,14 @@ from credentials.views import edit_remote_psk, reveal_local_psk, reveal_remote_p
 from directory import group_views, local_views
 from directory import views as directory
 from infrastructure import views as infrastructure
+from taco.activity import activity
 from taco.dashboard import dashboard
 from taco.views import OperatorLogin, health
 
 urlpatterns = [
     path("", directory.overview, name="directory"),
     path("dashboard/", dashboard, name="dashboard"),
+    path("activity/", activity, name="activity"),
     path("infrastructure/", infrastructure.infrastructure, name="infrastructure"),
     path("infrastructure/placement/", infrastructure.placement_preview, name="placement_preview"),
     path("infrastructure/fortigate/new/", infrastructure.target_connection, name="fortigate_new"),

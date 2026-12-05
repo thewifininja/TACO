@@ -17,6 +17,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_safe
 
+from accounts.activity import record_activity
 from credentials import psk, remote_psk
 from credentials.models import KeyClientLimit, LocalPsk
 from directory.models import DirectoryConnection, LocalIdentity, RemoteUserGroup
@@ -93,6 +94,8 @@ def target_connection(request, pk=None):
                     target.scanned_at = None
                     target.profile = ""
                 target.save()
+                if form.has_changed():
+                    record_activity(request.user, "FortiGate connection saved", target.name, administrator_only=True)
                 messages.success(request, "FortiGate connection saved.")
                 return redirect("fortigate_profile", pk=target.pk)
     return render(request, "infrastructure/connection.html", {"form": form, "target": instance})
@@ -137,8 +140,10 @@ def target_profile(request, pk):
                     name = request.POST.get("profile")
                     if not any(row["name"] == name for row in target.inventory.get("profiles", [])):
                         raise DiscoveryError("Select a profile from the latest scan.")
-                    target.profile = name
-                    target.save(update_fields=["profile"])
+                    if target.profile != name:
+                        target.profile = name
+                        target.save(update_fields=["profile"])
+                        record_activity(request.user, "MPSK profile selected", target.name, detail=name, administrator_only=True)
                     return redirect("fortigate_policies", pk=pk)
                 if action == "create":
                     form = NewProfileForm(request.POST)
@@ -254,6 +259,7 @@ def deployment_policy(request, pk, policy_pk=None):
                 if original != tuple(getattr(policy, field) for field in fields):
                     policy.save()
                     queue_profiles(active_policies().filter(pk=policy.pk))
+                    record_activity(request.user, "Deployment policy saved", target.name, detail=policy.name, administrator_only=True)
                 messages.success(request, "Deployment policy saved.")
                 return redirect("fortigate_policies", pk=pk)
 
@@ -407,6 +413,7 @@ def removal_threshold(request, pk):
             FortiGateRemovalThreshold.objects.update_or_create(**ownership.scope(target), defaults=settings)
             if any(getattr(bounds, name) != value for name, value in settings.items()):
                 queue_profiles(active_policies().filter(target=target))
+                record_activity(request.user, "Removal thresholds changed", target.name, detail=target.profile, administrator_only=True)
             messages.success(request, "Removal thresholds saved.")
             return redirect("fortigate_profile", pk=pk)
     return render(request, "infrastructure/removal_threshold.html", {"target": target, "form": form})
@@ -446,6 +453,7 @@ def preview_schedule(request, pk):
                 schedule.interval_minutes = interval
                 schedule.next_run_at = timezone.now() + timedelta(minutes=interval) if interval else None
                 schedule.save()
+                record_activity(request.user, "Drift check schedule changed", target.name, detail=target.profile, administrator_only=True)
             messages.success(request, "Preview schedule saved.")
             return redirect("fortigate_preview_schedule", pk=pk)
 
@@ -567,6 +575,7 @@ def manage_existing_key(target_id, signed_plan, operator):
             )
         ownership.verify_limit_change(target, inventory, profile_request(target, include_key_names=True), approved)
         placement.save(update_fields=["verified_at"])
+        record_activity(operator, "FortiGate client limit updated", target.name, detail=placement.entry, administrator_only=True)
     elif approved["kind"] == "replace":
         if approved["remote"]:
             passphrase = remote_psk.decrypt(credential)
@@ -584,6 +593,8 @@ def manage_existing_key(target_id, signed_plan, operator):
             target=target, policy=policy, profile=target.profile, group=placement.group,
             entry=placement.entry, revision=approved["revision"], operator=operator,
         )
+    elif approved["kind"] == "adopt":
+        record_activity(operator, "FortiGate key ownership confirmed", target.name, detail=placement.entry, administrator_only=True)
     return policy, approved["kind"]
 
 
@@ -614,6 +625,7 @@ def sync_preview(request, pk):
             count = apply_large_removal(pk, request.POST["large_removal_approval"], request.user)
         except (DiscoveryError, ProvisioningCheckError) as exc:
             error = str(exc)
+            record_activity(request.user, "FortiGate removal attempt", target.name, administrator_only=True, status="failed")
         else:
             messages.success(request, f"Removed and verified {count} FortiGate key entries.")
             return redirect(policy_url)
@@ -622,6 +634,7 @@ def sync_preview(request, pk):
             _, action = manage_existing_key(pk, request.POST["management_approval"], request.user)
         except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
             error = str(exc)
+            record_activity(request.user, "FortiGate key change attempt", target.name, administrator_only=True, status="failed")
         else:
             message = {
                 "update": "Client limit updated and verified.", "adopt": "FortiGate key ownership recorded.",
@@ -635,6 +648,7 @@ def sync_preview(request, pk):
             _, group, count = apply_remote_group(pk, request.POST["remote_approval"], request.user)
         except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
             error = str(exc)
+            record_activity(request.user, "FortiGate provisioning attempt", target.name, administrator_only=True, status="failed")
         else:
             messages.success(request, f"Provisioned and verified {count} remote key(s) in {group}.")
             return redirect(policy_url)
@@ -643,6 +657,7 @@ def sync_preview(request, pk):
             applied = apply_group_addition(pk, request.POST["approval"], request.user)
         except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
             error = str(exc)
+            record_activity(request.user, "FortiGate provisioning attempt", target.name, administrator_only=True, status="failed")
         else:
             messages.success(request, f"Created {applied.group} and confirmed key entry {applied.entry} on FortiGate.")
             return redirect(f"{preview_url}?view=users")

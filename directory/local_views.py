@@ -9,6 +9,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_safe
 
+from accounts.activity import record_activity
 from credentials import psk
 from credentials.forms import (
     GeneratePskForm, KeyConstraintsForm, ManualKeySettingsForm, ManualPskForm, PskGenerationSettingsForm,
@@ -244,6 +245,7 @@ def local_user_edit(request, pk=None, *, psk_only=False):
                 else:
                     value, action = manual_key_form.cleaned_data["key"], PskEvent.Action.MANUAL
                 psk.save(record.pk, request.user, value, action, expected_revision=0)
+                record_activity(request.user, "Local user created", record.display_name)
 
             try:
                 if save_form(form, request, "Local user and Wi-Fi PSK saved.", after_save=save_key):
@@ -255,6 +257,7 @@ def local_user_edit(request, pk=None, *, psk_only=False):
 
         def queue_affected_profiles(record):
             if form.has_changed():
+                record_activity(request.user, "Local user saved" if identity else "Local user created", record.display_name)
                 queue_profiles(active_policies().filter(
                     Q(local_group_id__in=previous_groups) | Q(local_group__identities=record),
                 ))

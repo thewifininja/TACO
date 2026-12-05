@@ -17,6 +17,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
+from accounts.activity import record_activity
 from credentials import psk, remote_psk
 from credentials.forms import PskGenerationSettingsForm
 from credentials.models import RemotePsk
@@ -169,6 +170,7 @@ def sync_schedule(request, pk):
             connection.sync_interval_minutes = interval
             connection.next_sync_at = timezone.now() + timedelta(minutes=interval) if interval else None
             connection.save(update_fields=["sync_interval_minutes", "next_sync_at"])
+            record_activity(request.user, "Directory sync schedule changed", connection.name)
         messages.success(request, "Directory sync schedule saved.")
         return HttpResponseRedirect(source_url("directory", connection) + "#source-details")
     return render(request, "directory/sync_schedule.html", {"connection": connection, "form": form})
@@ -345,6 +347,8 @@ def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOG
                 form.add_error("service_account_key", str(error))
             else:
                 connection.save()
+                if form.has_changed() or (generation_form and generation_form.has_changed()):
+                    record_activity(request.user, "Remote source settings saved", connection.name, administrator_only=True)
                 if instance and {"subject", "enabled", "service_account_key"}.intersection(form.changed_data):
                     invalidate_active_syncs(connection)
                 if instance and {"enabled", "name"}.intersection(form.changed_data):

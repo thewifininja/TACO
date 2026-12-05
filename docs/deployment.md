@@ -44,6 +44,12 @@ TACO opens the **Dashboard** after sign-in. It shows each remote source’s late
 
 Use **Needs review** to open failed runs, pending membership mappings, and saved FortiGate previews with proposed changes or held removals. After a failed FortiGate preview, the last successful report remains available. Applying changes requires opening a fresh live FortiGate preview and approving the proposed action there.
 
+## Activity
+
+Open **Activity** for a newest-first timeline of directory syncs, saved FortiGate previews, and operator actions. Use search or the event type and status filters to narrow the timeline. Syncs and previews link to their run details. Administrators can also see FortiGate and Wi-Fi key activity.
+
+The timeline reads existing history, so earlier syncs and saved previews appear immediately. Newly tracked actions, including policy and schedule edits, are recorded from this release onward. FortiGate preview entries follow the existing preview retention rules. Activity shows operation details without storing or displaying passphrases, tokens, or signed approvals.
+
 ## Generate and view Wi-Fi PSKs
 
 When adding a user, administrators can choose **No key yet**, **Generate a key**, or **Custom key**. The form shows the fields for the selected option. Either key option saves the user and key together. TACO opens the **Wi-Fi PSK** section of the user editor after saving. For an existing user, select **Edit** on their row and open **Wi-Fi PSK**. Choose **Generate PSK** with a minimum and maximum length between 8 and 63. Every selected character set contributes at least one character, and only selected sets are used. Set equal bounds for a fixed length. **Save manual PSK** accepts 8–63 printable ASCII characters or exactly 64 hexadecimal digits.

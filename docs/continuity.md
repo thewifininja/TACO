@@ -14,6 +14,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 - The default Compose configuration uses mocks. The optional Google Workspace adapter uses read-only Directory API scopes and domain-wide delegation. Provider setup is in the [deployment guide](deployment.md).
 - A worker claims durable sync requests. Completed snapshots publish atomically, and a failed sync leaves the last successful snapshot usable. Google connection settings can be managed in the operator UI or supplied through the optional Compose configuration.
 - The dashboard is the sign-in landing page. It summarizes source syncs, FortiGate previews, and items that need review. It reads saved run data and links to existing operator workflows.
+- Activity combines directory syncs, saved FortiGate previews, and operator actions in a searchable timeline. FortiGate and key activity is visible to administrators.
 
 ## Verification and limits
 
@@ -124,6 +125,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-05 | Confirmed ownership for two local and two remote keys on the live TACO-MPSK profile. | TACO linked each existing placement to its matching deployment policy and the live inventory stayed unchanged. Read-only drift run 3 succeeded and proposed four replacements because the deployed revisions are unknown. No replacements were applied. |
 | 2026-12-05 | Manually redeployed the current stored PSKs for the four legacy pilot entries. | FortiGate read-back confirmed each revision marker, and TACO recorded the corresponding deployed revisions. The group, VLAN, and client-limit metadata stayed unchanged. Drift run 4 reported four No change entries. |
 | 2026-12-05 | Added the operator dashboard. | Verified login routing, saved sync and preview summaries, administrator-only FortiGate visibility, failure and removal-hold links, and phone-width layout. Applying FortiGate changes still requires manual approval in a live preview. |
+| 2026-12-05 | Added the Activity timeline. | Verified the unified view and search in a browser with dummy events. All 90 tests passed on SQLite and PostgreSQL. |
 
 ## Workstation development
 

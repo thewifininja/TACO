@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
+from accounts.activity import record_activity
 from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
 
@@ -81,7 +82,9 @@ def local_group_edit(request, pk=None):
     require_operator(request)
     group = get_object_or_404(LocalGroup, pk=pk) if pk is not None else None
     form = LocalGroupForm(request.POST if request.method == "POST" else None, instance=group)
-    if save_form(form, request, "Local group saved."):
+    if save_form(form, request, "Local group saved.", after_save=lambda saved: record_activity(
+        request.user, "Local group saved", saved.name,
+    ) if form.has_changed() else None):
         return redirect("user_groups")
     return render(request, "directory/group_edit.html", {
         "form": form, "title": "Edit local group" if group else "Add local group",
@@ -98,7 +101,9 @@ def remote_group_edit(request, pk=None):
     action = request.POST.get("action") if request.method == "POST" else None
     details_post = request.method == "POST" and action is None
     form = RemoteUserGroupForm(request.POST if details_post else None, instance=group)
-    if save_form(form, request, "Remote group saved."):
+    if save_form(form, request, "Remote group saved.", after_save=lambda saved: record_activity(
+        request.user, "Remote group saved", saved.name,
+    ) if form.has_changed() else None):
         url = reverse("remote_group_edit", args=[form.instance.pk])
         return redirect(url if group else f"{url}#membership")
     if group:
@@ -137,6 +142,7 @@ def remote_membership_context(request, group, action):
                     current.source_ou_id = data["org_unit"].external_id if data["org_unit"] else ""
                     current.include_descendants = bool(data["org_unit"] and data["include_descendants"])
                     current.save()
+                    record_activity(request.user, "Membership mapping saved", group.name, detail=group.connection.name)
                 messages.success(request, "Mapping saved. Review the preview before applying it.")
                 return redirect(membership_url)
         elif action == "apply":

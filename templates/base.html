@@ -22,6 +22,9 @@
       <a href="{% url 'dashboard' %}" {% if route == 'dashboard' %}aria-current="page"{% endif %}>
         <span class="nav-icon dashboard-icon" aria-hidden="true"></span> Dashboard
       </a>
+      <a href="{% url 'activity' %}" {% if route == 'activity' %}aria-current="page"{% endif %}>
+        <span class="nav-icon activity-icon" aria-hidden="true"></span> Activity
+      </a>
       <a href="{% url 'directory' %}" {% if route == 'directory' or 'directory_connection_' in route or route == 'directory_sample_new' or route == 'directory_sync_schedule' %}aria-current="page"{% endif %}>
         <span class="nav-icon directory-icon" aria-hidden="true"></span> Remote User Sources
       </a>
