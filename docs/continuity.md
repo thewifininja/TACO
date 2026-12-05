@@ -121,6 +121,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-05 | Added per-source sync schedules and change-triggered FortiGate previews. | A dummy scheduled source run changed one user and produced a saved preview without apply controls. Tests cover unchanged imports, source and profile scoping, manual mapping application, coalescing with drift checks, and failure handling. |
 | 2026-12-05 | Enabled hourly sync for the live ZMD-Google source on the development host. | The local worker runs as the user-managed `taco-dev-worker.service`. Scheduled source run 18 succeeded and matched the prior snapshot, so it queued no change-triggered preview. The separate 15-minute drift check succeeded. The four live pilot placements are recorded without an associated deployment policy and are flagged for manual ownership confirmation. |
 | 2026-12-05 | Confirmed ownership for two local and two remote keys on the live TACO-MPSK profile. | TACO linked each existing placement to its matching deployment policy and the live inventory stayed unchanged. Read-only drift run 3 succeeded and proposed four replacements because the deployed revisions are unknown. No replacements were applied. |
+| 2026-12-05 | Manually redeployed the current stored PSKs for the four legacy pilot entries. | FortiGate read-back confirmed each revision marker, and TACO recorded the corresponding deployed revisions. The group, VLAN, and client-limit metadata stayed unchanged. Drift run 4 reported four No change entries. |
 
 ## Workstation development
 
