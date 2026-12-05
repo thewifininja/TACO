@@ -3,8 +3,13 @@
 {% block content %}
 {% include "infrastructure/steps.html" with current_step=2 %}
 <header class="page-heading">
-  <div><h1>MPSK profile</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }}</p></div>
-  <a class="button secondary" href="{% url 'fortigate_connection' target.pk %}">Edit connection</a>
+  <div><h1>MPSK profile</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }}{% if target.profile %} · {{ target.profile }}{% endif %}</p></div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fortigate_connection' target.pk %}">Edit connection</a>
+    {% if target.profile %}
+    <a class="button secondary" href="{% url 'fortigate_removal_threshold' target.pk %}">Removal thresholds</a>
+    {% endif %}
+  </div>
 </header>
 {% if target.skip_certificate_validation %}<p class="notice">Certificate validation is off for this FortiGate.</p>{% endif %}
 {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}

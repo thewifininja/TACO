@@ -4,10 +4,7 @@
 <div class="sync-workspace">
   <header class="page-heading">
     <div><h1>PSK sync preview</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p></div>
-    <div class="actions">
-      <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>
-      <a class="button secondary" href="{% url 'fortigate_removal_threshold' target.pk %}">Removal thresholds</a>
-    </div>
+    <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>
   </header>
 
   {% url 'fortigate_sync_preview' target.pk as preview_url %}

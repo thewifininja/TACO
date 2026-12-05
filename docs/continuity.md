@@ -110,6 +110,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-04 | Added on-demand replacement for managed FortiGate keys. | Verified a dummy remote replacement on live FortiOS. The new revision marker appeared, neighboring entries stayed intact, and both preview rows showed No change. The operator revealed the dummy passphrase in the FortiGate GUI and confirmed it matched the replacement stored in TACO. All 73 tests passed on SQLite and PostgreSQL. |
 | 2026-12-04 | Added per-profile approval thresholds for removals. | Dummy-user app tests cover count and percentage holds, failed syncs, stale approvals, and replay. A disposable FortiGate profile verified routine and batch removals, preservation of the neighboring key, and cleanup without changes to the original inventory. |
 | 2026-12-04 | Redesigned PSK sync preview around the full FortiGate profile. | Verified cross-policy placement and capacity, remote batch revalidation, optional filters, and the Matched users view. All 75 tests passed on SQLite and PostgreSQL. Chrome verified search, filters, and table scrolling at desktop and mobile widths using a 50-user dummy fixture. A read-only live preview returned four pilot entries. |
+| 2026-12-04 | Moved removal threshold configuration to the FortiGate’s MPSK profile screen. | Verified the settings link and save destination alongside the existing removal approval workflow. All 75 tests passed on SQLite and PostgreSQL. |
 
 ## Workstation development
 

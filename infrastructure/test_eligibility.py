@@ -584,10 +584,13 @@ class SyncPreviewTests(TestCase):
             self.assertIsNone(response.context["large_removal_approval"])
             ordinary = response.context["policy_preview"][0].management_approval
             settings_url = reverse("fortigate_removal_threshold", args=[self.target.pk])
+            profile_url = reverse("fortigate_profile", args=[self.target.pk])
+            self.assertNotContains(response, settings_url)
+            self.assertContains(self.client.get(profile_url), settings_url)
             settings = self.client.get(settings_url).context["form"]
             self.assertRedirects(self.client.post(settings_url, {
                 "profile_scope": settings.initial["profile_scope"], "max_removals": 1, "max_percent": 100,
-            }), self.url)
+            }), profile_url)
             response = self.client.post(self.url, {"policy": policy.pk})
             held = response.context["large_removal_approval"]
             self.assertContains(response, "Large removal plan held")

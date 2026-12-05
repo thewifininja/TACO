@@ -455,7 +455,7 @@ def removal_threshold(request, pk):
             settings = {name: form.cleaned_data[name] for name in ("max_removals", "max_percent")}
             FortiGateRemovalThreshold.objects.update_or_create(**ownership.scope(target), defaults=settings)
             messages.success(request, "Removal thresholds saved.")
-            return redirect("fortigate_sync_preview", pk=pk)
+            return redirect("fortigate_profile", pk=pk)
     return render(request, "infrastructure/removal_threshold.html", {"target": target, "form": form})
 
 

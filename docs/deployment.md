@@ -122,7 +122,7 @@ Complete a successful source sync and apply the updated group mapping. **Profile
 
 The recorded placement must belong to the policy. For pilot entries recorded before policy association was added, use **Confirm ownership** while the user is still eligible. A failed sync, stale mapping, or conflicting policy prevents a removal proposal.
 
-Under **Preview PSK sync → Removal thresholds**, set the maximum count and percentage for ordinary removals. The defaults are five keys and 25% of the TACO-managed keys present on the selected profile. A value of zero holds every removal. TACO counts proposed removals across all policies on that profile. Exceeding either limit holds the entire removal batch, and the preview lists each affected key.
+In **Infrastructure**, open the FortiGate’s **MPSK profile** using its edit button, then choose **Removal thresholds**. Set the maximum count and percentage for ordinary removals. The defaults are five keys and 25% of the TACO-managed keys present on the selected profile. A value of zero holds every removal. TACO counts proposed removals across all policies on that profile. Exceeding either limit holds the entire removal batch, and the preview lists each affected key.
 
 Review the list and choose **Approve and apply all listed removals**. The approval is tied to the operator, exact plan, thresholds, and live inventory. It expires after ten minutes. If any of those inputs change, open a fresh preview before approving. TACO checks the resulting inventory and audits each verified removal. If FortiGate returns an ambiguous result, inspect live inventory before issuing a new approval.
 
