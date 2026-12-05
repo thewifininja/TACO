@@ -65,7 +65,7 @@ def edit_remote_psk(request, pk):
     except ValueError:
         raise Http404 from None
     connection = get_object_or_404(
-        DirectoryConnection.objects.defer("encrypted_key"), pk=source_id, provider=DirectoryConnection.Provider.GOOGLE,
+        DirectoryConnection.objects.defer("encrypted_key"), pk=source_id,
     )
     identity = remote_psk.active_identity(connection, snapshot_identity.external_id)
     if identity is None:

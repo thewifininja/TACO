@@ -76,7 +76,7 @@ Existing deployments can still use the environment-configured Google source and 
 
 Under **Remote User Sources → Edit connection → Wi-Fi PSK generation**, choose characters with length and character sets, or common words with a word count and separator. These settings apply to new keys for that source.
 
-As a TACO administrator, open **Remote Users** and select **Generate missing PSKs**. With a named Google Workspace source selected, the action covers that source. With no source selected, it covers all named Google Workspace sources. Each enabled source must have a successful latest sync. Generation covers active users across all pages and preserves any key they already have. Use the visibility toggle to reveal a key. Choose the pencil next to an active remote user’s key to regenerate it or enter a manual PSK. The generation form starts with the source’s settings. Replacing an existing key requires confirmation. The same editor lets you override the deployment policy’s concurrent-client limit for that key. Edits and reveals are audited.
+As a TACO administrator, open **Remote Users** and select **Generate missing PSKs**. With a named Google Workspace or sample source selected, the action covers that source. With no source selected, it covers all named Google Workspace sources. Each enabled source must have a successful latest sync. Generation covers active users across all pages and preserves any key they already have. Use the visibility toggle to reveal a key. Choose the pencil next to an active remote user’s key to regenerate it or enter a manual PSK. The generation form starts with the source’s settings. Replacing an existing key requires confirmation. The same editor lets you override the deployment policy’s concurrent-client limit for that key. Edits and reveals are audited.
 
 ## Set up a FortiGate
 
@@ -102,13 +102,19 @@ From **Preview PSK sync**, select a local or remote deployment policy and choose
 
 ### Apply a new remote MPSK group
 
-When every row in a remote policy preview is an addition to the same new group, **Apply remote additions** creates that group with all approved keys in one request. TACO checks the policy, sync, key revisions, and live inventory again before applying. Afterward it reads back the group, VLAN, entries, and per-key client limits. Run the preview again to verify the result. Updates to existing groups and key removal are separate workflows.
+When every row in a remote policy preview is an addition to the same new group, **Apply remote additions** creates that group with all approved keys in one request. TACO checks the policy, sync, key revisions, and live inventory again before applying. Afterward it reads back the group, VLAN, entries, and per-key client limits. Run the preview again to verify the result. If a remote policy has one pending addition to an approved existing group, the same action can add that single key without rewriting the group. Existing-group additions use the FortiOS configuration-script endpoint and reject passphrases containing characters the script cannot safely encode. Use the approved removal workflow below when a remote user loses access.
 
 ### Update a managed key’s client limit
 
 A successful TACO provision records the FortiGate target, profile, group, entry, VLAN, and associated key. To bring an existing pilot entry under management, verify its identity and location in the policy preview and select **Confirm ownership**. This records the placement in TACO.
 
 After changing a policy limit or per-key override, run **Preview whole policy**. Review the existing and proposed limits, then choose **Apply client limit** for the managed entry. TACO rechecks placement, policy, and live inventory before sending a FortiOS configuration script that sets only the client limit for that key. The FortiGate API account needs permission to run the configuration-script upload endpoint. TACO reports success only if inventory confirms the targeted limit and the other entries on the profile match their prior state.
+
+### Remove a managed remote key
+
+Complete a successful source sync and apply the updated group mapping. **Preview whole policy** shows a **Remove** row when a user is absent from the applied group and has no other matching policy on the profile. Choose **Remove key** to approve that individual change. TACO verifies the remaining entries and records the removal. The encrypted PSK stays in TACO for potential future use.
+
+The recorded placement must belong to the policy. For pilot entries recorded before policy association was added, use **Confirm ownership** while the user is still eligible. A failed sync, stale mapping, or conflicting policy prevents a removal proposal. Scheduled removal and configurable large-change thresholds remain future work.
 
 ### Check one local key for the FortiGate lab
 

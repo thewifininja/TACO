@@ -176,10 +176,7 @@ def create_group_with_keys(origin, vdom, token, ca_file, profile, group, vlan, k
         raise DiscoveryError(f"{error} Check live inventory before retrying.") from None
 
 
-@sensitive_variables("token")
-def update_key_client_limit(origin, vdom, token, ca_file, profile, group, entry, mode, maximum,
-                            *, skip_certificate_validation=False):
-    from base64 import b64encode
+def key_edit_commands(profile, group, entry, mode, maximum):
     from re import fullmatch
 
     if any(not fullmatch(r"[A-Za-z0-9_.-]{1,35}", name) for name in (profile, group, entry)):
@@ -195,11 +192,26 @@ def update_key_client_limit(origin, vdom, token, ca_file, profile, group, entry,
     ]
     if mode == "specified":
         commands.append(f"set concurrent-clients {maximum}")
-    commands.extend(["next", "end", "next", "end", "next", "end", ""])
+    return commands
+
+
+@sensitive_variables("token", "commands", "script", "payload")
+def upload_key_script(origin, vdom, token, ca_file, commands, *, skip_certificate_validation):
+    upload_config_script(
+        origin, vdom, token, ca_file, [*commands, "next", "end", "next", "end", "next", "end", ""],
+        skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token", "commands", "script", "payload")
+def upload_config_script(origin, vdom, token, ca_file, commands, *, skip_certificate_validation):
+    from base64 import b64encode
+
+    script = "\n".join(commands)
     try:
         payload = request_mpsk_json(
             origin, vdom, token, ca_file, "/api/v2/monitor/system/config-script/upload",
-            data={"filename": "taco-client-limit.conf", "file_content": b64encode("\n".join(commands).encode()).decode()},
+            data={"filename": "taco-key-change.conf", "file_content": b64encode(script.encode()).decode()},
             skip_certificate_validation=skip_certificate_validation,
         )
     except DiscoveryError as error:
@@ -207,4 +219,36 @@ def update_key_client_limit(origin, vdom, token, ca_file, profile, group, entry,
             raise DiscoveryError("FortiGate denied configuration-script upload for this API account (HTTP 403).") from None
         raise
     if not isinstance(payload, dict) or payload.get("status") != "success":
-        raise DiscoveryError("FortiGate did not confirm the targeted limit update.")
+        raise DiscoveryError("FortiGate did not confirm the targeted key change.")
+
+
+@sensitive_variables("token")
+def update_key_client_limit(origin, vdom, token, ca_file, profile, group, entry, mode, maximum,
+                            *, skip_certificate_validation=False):
+    upload_key_script(
+        origin, vdom, token, ca_file, key_edit_commands(profile, group, entry, mode, maximum),
+        skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token", "passphrase", "commands")
+def add_key_to_group(origin, vdom, token, ca_file, profile, group, entry, passphrase, mode, maximum,
+                     *, skip_certificate_validation=False):
+    from re import fullmatch
+
+    if not fullmatch(r"[ -~]{8,64}", passphrase) or any(char in passphrase for char in ('"', "\\", "$", "`", "?", "#")):
+        raise DiscoveryError("This PSK contains characters the targeted FortiOS script cannot safely encode.")
+    commands = key_edit_commands(profile, group, entry, mode, maximum)
+    commands.extend(["set key-type wpa2-personal", f'set passphrase "{passphrase}"'])
+    upload_key_script(
+        origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token")
+def remove_key_from_group(origin, vdom, token, ca_file, profile, group, entry, *, skip_certificate_validation=False):
+    commands = key_edit_commands(profile, group, entry, "default", None)[:5]
+    commands.extend([f'delete "{entry}"', "end", "next", "end", "next", "end", ""])
+    upload_config_script(
+        origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation,
+    )

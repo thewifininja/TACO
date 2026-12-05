@@ -1,0 +1,68 @@
+from copy import deepcopy
+
+from django.core import signing
+
+from credentials.remote_psk import latest_run
+from directory.models import SyncRun
+
+from .eligibility import Person
+from .models import FortiGateKeyPlacement
+from .ownership import SALT, scope
+from .policy_preview import PolicyChange
+from .provisioning import ProvisioningCheckError, profile_groups
+
+
+def proposals(target, policy, eligibility, inventory, operator):
+    if policy.remote_group_id is None:
+        return
+    mapped = policy.remote_group
+    connection = mapped.connection
+    run = latest_run(connection)
+    if not connection.enabled or not run or run.status != SyncRun.Status.SUCCEEDED:
+        return
+    application = mapped.applications.order_by("-pk").first()
+    rule = getattr(mapped, "rule", None)
+    if not application or application.snapshot_id != run.pk or not rule or application.rule_revision != rule.revision:
+        return
+    groups = {group["name"]: group for group in profile_groups(target, inventory)}
+    applied = set(mapped.members.values_list("identity__external_id", flat=True))
+    still_matched = {
+        row.person.external_id for row in eligibility if row.person.connection_id == connection.pk
+    }
+    for placement in FortiGateKeyPlacement.objects.filter(
+        **scope(target), policy=policy, remote_key__connection=connection,
+    ).select_related("remote_key").defer("remote_key__ciphertext"):
+        external_id = placement.remote_key.external_id
+        if external_id in applied or external_id in still_matched:
+            continue
+        group = groups.get(placement.group)
+        if not group or group["vlan"] != placement.vlan or group["key_names"].count(placement.entry) != 1:
+            continue
+        identity = run.identities.filter(external_id=external_id).only("display_name", "email").first()
+        person = Person(
+            identity.display_name if identity else placement.entry, identity.email if identity else external_id,
+            connection.name, "Removed from applied group", connection_id=connection.pk, external_id=external_id,
+        )
+        data = {
+            "operator": str(operator.pk), "target": str(target.pk), "origin": target.origin,
+            "profile": target.profile, "vdom": target.vdom, "policy": policy.pk,
+            "policy_revision": policy.updated_at.isoformat(), "kind": "remove",
+            "placement": placement.pk, "group": placement.group, "entry": placement.entry,
+            "vlan": placement.vlan, "application": application.pk, "group_inventory": group,
+        }
+        yield PolicyChange(
+            person, "Remove", "The user was removed from the applied group and has no other matching policy on this profile.",
+            group=placement.group, entry=placement.entry, managed=True, management_action="remove",
+            management_approval=signing.dumps(data, salt=SALT),
+        )
+
+
+def verify_removal(target, before, after, approved):
+    expected = deepcopy({group["name"]: group for group in profile_groups(target, before)})
+    observed = {group["name"]: group for group in profile_groups(target, after)}
+    group = expected[approved["group"]]
+    group["key_names"].remove(approved["entry"])
+    group["key_count"] -= 1
+    group.get("key_client_limits", {}).pop(approved["entry"], None)
+    if expected != observed:
+        raise ProvisioningCheckError("FortiGate did not confirm the exact removal. Review live inventory.")

@@ -175,9 +175,11 @@ def generate_remote_keys(request):
     connection = requested_connection(request)
     if request.GET.get("source") == "builtin":
         raise Http404
-    sources = DirectoryConnection.objects.filter(provider=DirectoryConnection.Provider.GOOGLE).defer("encrypted_key")
+    sources = DirectoryConnection.objects.defer("encrypted_key")
     if connection:
         sources = sources.filter(pk=connection.pk)
+    else:
+        sources = sources.filter(provider=DirectoryConnection.Provider.GOOGLE)
     try:
         issued, skipped = remote_psk.issue_missing(sources, request.user)
     except psk.PskError as error:
@@ -243,7 +245,7 @@ def remote_users(request):
     if request.user.is_superuser and not builtin:
         google_sources = [
             item for item in context["connections"]
-            if item.provider == DirectoryConnection.Provider.GOOGLE and (connection is None or item.pk == connection.pk)
+            if (item.pk == connection.pk if connection is not None else item.provider == DirectoryConnection.Provider.GOOGLE)
         ]
         if google_sources:
             generate_url = source_url("generate_remote_keys", connection)

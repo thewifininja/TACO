@@ -14,18 +14,21 @@ def scope(target):
     return {"target": target, "origin": target.origin, "vdom": target.vdom, "profile": target.profile}
 
 
-def record(target, credential, group, entry, vlan, operator, *, remote=False):
+def record(target, credential, group, entry, vlan, operator, *, remote=False, policy=None):
     owner_field = "remote_key" if remote else "local_key"
     location = {**scope(target), "group": group, "entry": entry}
     placement = FortiGateKeyPlacement.objects.filter(**location).first()
     if placement:
         if getattr(placement, f"{owner_field}_id") != credential.pk or placement.vlan != vlan:
             raise ProvisioningCheckError("The recorded FortiGate entry already belongs to a different key or VLAN.")
+        if policy is not None and placement.policy_id is None:
+            placement.policy = policy
+            placement.save(update_fields=["policy", "verified_at"])
         return placement
     if FortiGateKeyPlacement.objects.filter(**scope(target), **{owner_field: credential}).exists():
         raise ProvisioningCheckError("This key already has a recorded placement on the profile.")
     return FortiGateKeyPlacement.objects.create(
-        **location, **{owner_field: credential}, vlan=vlan, recorded_by=operator,
+        **location, **{owner_field: credential}, vlan=vlan, recorded_by=operator, policy=policy,
     )
 
 
@@ -54,8 +57,8 @@ def proposals(target, policy, plan, credentials, inventory, operator):
 
         mode, maximum, _ = effective_constraints(policy, key)
         current = groups[change.group]["key_client_limits"][change.entry]
-        action = "update" if existing else "adopt"
-        if existing and change.action != "Update":
+        action = "update" if existing and existing.policy_id else "adopt"
+        if action == "update" and change.action != "Update":
             yield replace(change, managed=True)
             continue
         data = {

@@ -24,7 +24,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 
 ## Next milestone
 
-Verify one approved client-limit change against the existing pilot entries. All four placements have been recorded. The lab API account returned HTTP 403 for the targeted configuration-script upload, so the live update is pending. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
+All four pilot placements have been recorded, and an approved client-limit update succeeded on an existing remote entry. Approved remote revocation is implemented and verified. The next milestones are rotation, configurable large-change thresholds, and scheduled reconciliation. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
 
 ### Provisioning design to resume
 
@@ -101,6 +101,10 @@ Implement scoped approvals and change thresholds before enabling unattended Fort
 | 2026-12-04 | Provisioned both remote pilot keys in a new MPSK group on the policy VLAN. | FortiOS confirmed both entries and their client limits. Repeating the preview showed two No change rows, replay was blocked, and both local groups matched the prior inventory. All 69 tests passed on SQLite and PostgreSQL. |
 | 2026-12-04 | Added remote per-key client-limit overrides. | Verified that overrides appear in the preview, invalidate earlier approval, and can differ per key in one FortiGate group. Existing remote keys inherit their policy unless configured otherwise. |
 | 2026-12-04 | Added FortiGate ownership records and scoped client-limit updates. | Recorded all four existing pilot entries. The live update was denied by the FortiGate configuration-script endpoint with HTTP 403. |
+| 2026-12-04 | Verified a targeted client-limit update on the live FortiGate. | Read-back confirmed the selected remote key’s two-client limit and unchanged neighboring entries. The remote policy preview showed No change for both users. |
+| 2026-12-04 | Ran a disposable FortiGate lifecycle test with sample identities and generated dummy keys. | Verified group creation, addition to an existing group, scoped client-limit changes, isolated removal, and cleanup. FortiGate accepted the rotation script, but inventory did not expose a changed credential. Automated reconciliation remains unverified. For this pilot, an operator can confirm rotation by comparing the expected dummy PSK with the value revealed in the FortiGate GUI. A Wi-Fi association test is outside that acceptance check. |
+| 2026-12-04 | Verified an approved existing-group addition through TACO using a sample directory and a live disposable FortiGate profile. | Synced changed membership, generated keys, added one key, and confirmed the neighbor and two No change rows. Removed the disposable profile, rolled back local fixtures, and verified the original inventory. |
+| 2026-12-04 | Verified approved remote-key removal with a sample directory and a disposable live FortiGate profile. | An unapplied mapping and a failed sync blocked removal. The approved change removed only the intended key, preserved its neighbor, and recorded the event. Cleaned up the fixture and verified the original inventory. All 72 tests passed on SQLite and PostgreSQL. |
 
 ## Workstation development
 
