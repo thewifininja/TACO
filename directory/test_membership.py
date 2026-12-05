@@ -21,7 +21,7 @@ class RemoteMembershipTests(TestCase):
         self.connection = DirectoryConnection.objects.get(name="Sample staff")
         self.assertRedirects(response, f"/?source={self.connection.source}")
         self.group = RemoteUserGroup.objects.create(name="Staff", connection=self.connection)
-        self.url = reverse("remote_group_membership", args=[self.group.pk])
+        self.url = reverse("remote_group_edit", args=[self.group.pk])
 
     def sync(self, provider=None):
         queue_sync(self.admin, self.connection.source)
@@ -41,11 +41,15 @@ class RemoteMembershipTests(TestCase):
     def test_source_group_and_ou_maps_preview_and_apply_independently(self):
         self.assertContains(self.client.get(self.url), "Sync Sample staff first")
         self.sync()
-        self.assertRedirects(self.save_mapping(group="wifi"), self.url)
+        self.assertRedirects(self.save_mapping(group="wifi"), self.url + "#membership")
         self.assertFalse(self.group.members.exists())
-        self.assertContains(self.client.get(self.url), "2 to add")
+        editor = self.client.get(self.url)
+        self.assertContains(editor, "2 to add")
+        self.assertContains(editor, "Save name")
+        self.assertContains(editor, "Save mapping")
+        self.assertContains(editor, "Apply membership")
         token = self.token()
-        self.assertRedirects(self.apply(token), self.url)
+        self.assertRedirects(self.apply(token), self.url + "#membership")
         self.assertEqual(
             set(self.group.members.values_list("identity__external_id", flat=True)), {"alex", "jordan"}
         )
@@ -53,10 +57,10 @@ class RemoteMembershipTests(TestCase):
         self.assertEqual(self.group.applications.count(), 1)
 
         self.assertContains(self.save_mapping(group="wifi", org_unit="employees"), "Select one")
-        self.assertRedirects(self.save_mapping(org_unit="employees", include_descendants="on"), self.url)
+        self.assertRedirects(self.save_mapping(org_unit="employees", include_descendants="on"), self.url + "#membership")
         self.assertEqual(self.group.members.count(), 2)
         self.assertContains(self.client.get(self.url), "2 to add · 1 to remove · 1 to keep")
-        self.assertRedirects(self.apply(self.token()), self.url)
+        self.assertRedirects(self.apply(self.token()), self.url + "#membership")
         self.assertEqual(
             set(self.group.members.values_list("identity__external_id", flat=True)), {"alex", "casey", "sam"}
         )
@@ -67,7 +71,7 @@ class RemoteMembershipTests(TestCase):
         stale = self.token()
         self.sync()
         self.assertContains(self.apply(stale), "membership changed")
-        self.assertRedirects(self.apply(self.token()), self.url)
+        self.assertRedirects(self.apply(self.token()), self.url + "#membership")
         valid_members = list(self.group.members.values_list("identity__external_id", flat=True))
         pending, _ = queue_sync(self.admin, self.connection.source)
         SyncRun.objects.filter(pk=pending.pk).update(status=SyncRun.Status.FAILED)
@@ -88,7 +92,7 @@ class RemoteMembershipTests(TestCase):
 
         self.sync()
         self.save_mapping(group="wifi")
-        self.assertRedirects(self.apply(self.token()), self.url)
+        self.assertRedirects(self.apply(self.token()), self.url + "#membership")
         self.sync(RemovedWifi())
         self.assertContains(self.client.get(self.url), "rule target is missing")
         self.assertIsNone(self.token())
@@ -97,16 +101,16 @@ class RemoteMembershipTests(TestCase):
     def test_overlapping_groups_can_keep_the_same_stable_identity(self):
         snapshot = self.sync()
         self.save_mapping(group="wifi")
-        self.assertRedirects(self.apply(self.token()), self.url)
+        self.assertRedirects(self.apply(self.token()), self.url + "#membership")
 
         students = RemoteUserGroup.objects.create(name="Students", connection=self.connection)
-        url = reverse("remote_group_membership", args=[students.pk])
+        url = reverse("remote_group_edit", args=[students.pk])
         self.assertRedirects(self.client.post(url, {
             "action": "save", "revision": snapshot.pk, "org_unit": "employees",
             "include_descendants": "on",
-        }), url)
+        }), url + "#membership")
         token = self.client.get(url).context["preview_token"]
-        self.assertRedirects(self.client.post(url, {"action": "apply", "preview_token": token}), url)
+        self.assertRedirects(self.client.post(url, {"action": "apply", "preview_token": token}), url + "#membership")
         self.assertTrue(self.group.members.filter(identity__external_id="alex").exists())
         self.assertTrue(students.members.filter(identity__external_id="alex").exists())
         self.assertEqual(self.group.members.count(), 2)

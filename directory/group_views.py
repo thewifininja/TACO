@@ -5,6 +5,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
@@ -92,30 +93,35 @@ def local_group_edit(request, pk=None):
 @require_http_methods(["GET", "HEAD", "POST"])
 def remote_group_edit(request, pk=None):
     require_operator(request)
-    group = get_object_or_404(RemoteUserGroup, pk=pk) if pk is not None else None
-    form = RemoteUserGroupForm(request.POST if request.method == "POST" else None, instance=group)
+    groups = RemoteUserGroup.objects.select_related("connection").defer("connection__encrypted_key")
+    group = get_object_or_404(groups, pk=pk) if pk is not None else None
+    action = request.POST.get("action") if request.method == "POST" else None
+    details_post = request.method == "POST" and action is None
+    form = RemoteUserGroupForm(request.POST if details_post else None, instance=group)
     if save_form(form, request, "Remote group saved."):
-        return redirect("user_groups")
+        url = reverse("remote_group_edit", args=[form.instance.pk])
+        return redirect(url if group else f"{url}#membership")
+    if group:
+        membership = remote_membership_context(request, group, action)
+        if not isinstance(membership, dict):
+            return membership
+        return render(request, "directory/remote_membership.html", {
+            **membership, "group": group, "details_form": form,
+        })
     return render(request, "directory/group_edit.html", {
-        "form": form, "title": "Edit remote group" if group else "Add remote group",
+        "form": form, "title": "Add remote group",
         "needs_source": not DirectoryConnection.objects.exists(),
     })
 
 
-@login_required
-@never_cache
-@require_http_methods(["GET", "HEAD", "POST"])
-def remote_membership(request, pk):
-    require_operator(request)
-    groups = RemoteUserGroup.objects.select_related("connection").defer("connection__encrypted_key")
-    group = get_object_or_404(groups, pk=pk)
+def remote_membership_context(request, group, action):
     snapshot = matching_snapshot(group)
     rule = RemoteGroupRule.objects.filter(group=group).first()
     form = RemoteMembershipRuleForm(snapshot, rule) if snapshot else None
     error = None
 
-    if request.method == "POST":
-        action = request.POST.get("action")
+    if action is not None:
+        membership_url = reverse("remote_group_edit", args=[group.pk]) + "#membership"
         if action == "save" and snapshot:
             form = RemoteMembershipRuleForm(snapshot, rule, request.POST)
             if form.is_valid():
@@ -132,7 +138,7 @@ def remote_membership(request, pk):
                     current.include_descendants = bool(data["org_unit"] and data["include_descendants"])
                     current.save()
                 messages.success(request, "Mapping saved. Review the preview before applying it.")
-                return redirect("remote_group_membership", pk=pk)
+                return redirect(membership_url)
         elif action == "apply":
             try:
                 plan = apply_preview(group, request.user, request.POST.get("preview_token", ""))
@@ -140,7 +146,7 @@ def remote_membership(request, pk):
                 error = str(exc)
             else:
                 messages.success(request, f"Membership applied. Added {len(plan.added)} and removed {len(plan.removed)}.")
-                return redirect("remote_group_membership", pk=pk)
+                return redirect(membership_url)
         elif action not in {"save", "apply"}:
             return HttpResponseBadRequest()
 
@@ -169,8 +175,8 @@ def remote_membership(request, pk):
             ("Add", plan.added), ("Remove", plan.removed), ("Keep", plan.kept),
         ) for identity in identities]
     page = Paginator(changes, 50).get_page(request.GET.get("page"))
-    return render(request, "directory/remote_membership.html", {
-        "group": group, "form": form, "snapshot": snapshot, "rule": rule, "plan": plan,
+    return {
+        "form": form, "plan": plan,
         "error": error, "blocked": blocked, "preview_token": token, "page": page,
         "latest_apply": latest_apply, "member_count": group.members.count(),
-    })
+    }

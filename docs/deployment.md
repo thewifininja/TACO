@@ -33,7 +33,7 @@ Local users are network identities. TACO operator sign-in uses separate administ
 
 ## Define remote user groups
 
-Open **User Groups → Add group → Remote** and choose a named connection from **Remote User Sources**. The group starts empty. Open its membership page and save a mapping from one imported group or OU. Review additions, removals, and retained members, then choose **Apply membership**. A changed mapping or snapshot invalidates the previous preview. A failed sync or missing source selector blocks application and preserves applied membership.
+Open **User Groups → Add group → Remote** and choose a named connection from **Remote User Sources**. The group starts empty. In the group editor, use **Membership mapping** to save a mapping from one imported group or OU. Review additions, removals, and retained members, then choose **Apply membership**. Use the pencil on a remote group row to return to its editor. A changed mapping or snapshot invalidates the previous preview. A failed sync or missing source selector blocks application and preserves applied membership.
 
 For a complete offline rehearsal, choose **Add source → Sample directory**, sync the new named connection, and use it for a remote group. Map `wifi-eligible@example.test` to get two eligible members. The built-in sample remains available for earlier demos. Membership application updates TACO’s group only. Key issuance for remote users is still a separate milestone.
 

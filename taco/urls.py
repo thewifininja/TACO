@@ -42,7 +42,7 @@ urlpatterns = [
     path("user-groups/local/new/", group_views.local_group_edit, name="local_group_new"),
     path("user-groups/local/<int:pk>/", group_views.local_group_edit, name="local_group_edit"),
     path("user-groups/remote/new/", group_views.remote_group_edit, name="remote_group_new"),
-    path("user-groups/remote/<int:pk>/membership/", group_views.remote_membership, name="remote_group_membership"),
+    path("user-groups/remote/<int:pk>/membership/", group_views.remote_group_edit, name="remote_group_membership"),
     path("user-groups/remote/<int:pk>/", group_views.remote_group_edit, name="remote_group_edit"),
     path("local-users/groups/new/", group_views.local_group_edit),
     path("local-users/groups/<int:pk>/", group_views.local_group_edit),

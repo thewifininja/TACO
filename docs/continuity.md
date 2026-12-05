@@ -116,6 +116,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-04 | Polished responsive navigation, tables, and editor actions before scheduling work. | Audited 22 screens in Chromium from 320 to 1,440 pixels and 21 screens in Firefox and WebKit at phone, tablet, and desktop widths. Exercised phone-width filters, bulk selection, source details, key editing, and FortiGate preview with dummy data. All 75 tests passed on SQLite and PostgreSQL. |
 | 2026-12-04 | Put the Wi-Fi key reveal toggle in the Local Users editor. | Verified in Chrome at phone width that revealing and hiding a dummy key preserves unsaved form edits. The editor uses the same administrator-only, audited endpoint as the users table. |
 | 2026-12-04 | Removed the maximum content width from table screens and aligned Remote Users key actions. | Verified that the Remote Users table fits the dummy data at laptop width, scrolls within its card at phone width, and keeps the key field, eye, and pencil on one line. Checked the full-width layout on the main tables at 1,920 pixels. |
+| 2026-12-04 | Put remote group membership mapping and preview in the group editor. | Verified that local and remote pencils align and applied a dummy mapping from the unified editor at phone width. |
 
 ## Workstation development
 
