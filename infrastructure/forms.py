@@ -218,8 +218,10 @@ def parse_groups(entries):
 class RemovalThresholdForm(forms.Form):
     profile_scope = forms.CharField(widget=forms.HiddenInput)
     max_removals = forms.IntegerField(
-        min_value=0, max_value=1_000_000, label="Maximum removals before extra approval",
+        min_value=0, max_value=1_000_000, label="Removal count limit",
+        help_text="With a limit of 5, a plan to remove 6 or more keys requires batch approval.",
     )
     max_percent = forms.IntegerField(
-        min_value=0, max_value=100, label="Maximum percentage of managed keys before extra approval",
+        min_value=0, max_value=100, label="Removal percentage limit (%)",
+        help_text="TACO divides the number of proposed removals by the number of keys it manages that are currently present on this FortiGate profile.",
     )
