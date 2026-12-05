@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Removal thresholds · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Removal thresholds</h1><p class="muted">{{ target.name }} · {{ target.profile }}</p></div>
+</header>
+<form method="post" class="card editor stack">
+  {% csrf_token %}
+  {{ form.profile_scope }}{{ form.profile_scope.errors }}{{ form.non_field_errors }}
+  {% include "infrastructure/policy_field.html" with field=form.max_removals %}
+  {% include "infrastructure/policy_field.html" with field=form.max_percent %}
+  <p class="muted">Exceeding either limit holds the whole removal plan for approval. A limit of zero holds every removal.</p>
+  <div class="actions">
+    <button class="button primary" type="submit">Save thresholds</button>
+    <a class="button secondary" href="{% url 'fortigate_sync_preview' target.pk %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

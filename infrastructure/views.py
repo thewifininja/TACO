@@ -20,15 +20,15 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from credentials import psk, remote_psk
 from credentials.models import KeyClientLimit, LocalPsk
-from directory.models import DirectoryConnection, LocalIdentity
+from directory.models import DirectoryConnection, LocalIdentity, RemoteUserGroup
 from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
 
-from . import ownership, remote_apply, remote_removal
+from . import ownership, remote_apply, remote_removal, removal_guard
 from .eligibility import evaluate_policies
-from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, create_group_with_keys, create_profile, discover, remove_key_from_group, replace_key_passphrase, update_key_client_limit
-from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, policy_values
-from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGateProfileCreation
+from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, create_group_with_keys, create_profile, discover, remove_key_from_group, remove_keys_from_profile, replace_key_passphrase, update_key_client_limit
+from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, RemovalThresholdForm, policy_values
+from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGateProfileCreation, FortiGateRemovalThreshold
 from .placement import plan_placement
 from .policy_preview import policy_credentials, preview_policy
 from .provisioning import ProvisioningCheckError, plan_key_addition
@@ -384,6 +384,79 @@ def apply_remote_group(target_id, signed_plan, operator):
     return policy, approved["group"], len(keys)
 
 
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+@transaction.atomic
+def removal_threshold(request, pk):
+    require_infrastructure_admin(request)
+    targets = FortiGate.objects.select_for_update() if request.method == "POST" else FortiGate.objects
+    target = get_object_or_404(targets.defer("encrypted_token", "ca_pem"), pk=pk)
+    if not target.profile:
+        return redirect("fortigate_profile", pk=pk)
+    bounds = removal_guard.thresholds(target)
+    profile_scope = [str(target.pk), target.origin, target.vdom, target.profile]
+    form = RemovalThresholdForm(request.POST if request.method == "POST" else None, initial={
+        "profile_scope": signing.dumps(profile_scope, salt="removal-threshold-scope"),
+        "max_removals": bounds.max_removals, "max_percent": bounds.max_percent,
+    })
+    if form.is_valid():
+        try:
+            submitted_scope = signing.loads(form.cleaned_data["profile_scope"], salt="removal-threshold-scope")
+        except signing.BadSignature:
+            submitted_scope = None
+        if submitted_scope != profile_scope:
+            form.add_error(None, "The selected profile changed. Reopen its removal thresholds.")
+        else:
+            settings = {name: form.cleaned_data[name] for name in ("max_removals", "max_percent")}
+            FortiGateRemovalThreshold.objects.update_or_create(**ownership.scope(target), defaults=settings)
+            messages.success(request, "Removal thresholds saved.")
+            return redirect("fortigate_sync_preview", pk=pk)
+    return render(request, "infrastructure/removal_threshold.html", {"target": target, "form": form})
+
+
+def lock_removal_sources(policies):
+    groups = [policy.remote_group for policy in policies if policy.remote_group_id]
+    connection_ids = {group.connection_id for group in groups}
+    group_ids = {group.pk for group in groups}
+    list(DirectoryConnection.objects.filter(pk__in=connection_ids).order_by("pk").select_for_update().values_list("pk", flat=True))
+    list(RemoteUserGroup.objects.filter(pk__in=group_ids).order_by("pk").select_for_update().values_list("pk", flat=True))
+
+
+def record_removals(target, entries, operator):
+    placements = FortiGateKeyPlacement.objects.in_bulk([entry["placement"] for entry in entries])
+    for entry in entries:
+        placement = placements[entry["placement"]]
+        FortiGateKeyRemoval.objects.create(
+            **ownership.scope(target), policy_id=placement.policy_id, remote_key_id=placement.remote_key_id,
+            group=placement.group, entry=placement.entry, vlan=placement.vlan, operator=operator,
+        )
+        placement.delete()
+
+
+@transaction.atomic
+@sensitive_variables("token")
+def apply_large_removal(target_id, approval, operator):
+    target = get_object_or_404(FortiGate.objects.select_for_update(), pk=target_id)
+    policies = list(policies_for(target))
+    lock_removal_sources(policies)
+    # Reload connection flags after acquiring the locks.
+    policies = list(policies_for(target))
+    before = profile_request(target, include_key_names=True)
+    review = removal_guard.review(target, policies, evaluate_policies(policies), before, operator)
+    if not removal_guard.approved(approval, target, review, before, operator):
+        raise ProvisioningCheckError("The large removal plan changed or expired. Preview it again before approving.")
+    with fortigate_access(target) as (token, ca_path):
+        remove_keys_from_profile(
+            target.origin, target.vdom, token, ca_path, target.profile,
+            [(entry["group"], entry["entry"]) for entry in review.entries],
+            skip_certificate_validation=target.skip_certificate_validation,
+        )
+    remote_removal.verify_removals(target, before, profile_request(target, include_key_names=True), review.entries)
+    record_removals(target, review.entries, operator)
+    return len(review.entries)
+
+
 @transaction.atomic
 @sensitive_variables("token", "passphrase")
 def manage_existing_key(target_id, signed_plan, operator):
@@ -393,7 +466,13 @@ def manage_existing_key(target_id, signed_plan, operator):
     policy = next((item for item in policies if item.pk == approved["policy"]), None)
     if policy is None:
         raise ProvisioningCheckError("The deployment policy changed. Preview the policy again.")
-    if policy.remote_group_id:
+    if approved["kind"] == "remove":
+        lock_removal_sources(policies)
+        policies = list(policies_for(target))
+        policy = next((item for item in policies if item.pk == approved["policy"]), None)
+        if policy is None:
+            raise ProvisioningCheckError("The deployment policy changed. Preview the policy again.")
+    elif policy.remote_group_id:
         DirectoryConnection.objects.select_for_update().get(pk=policy.remote_group.connection_id)
     else:
         local_key = get_object_or_404(LocalPsk.objects.only("identity_id"), pk=approved["key"])
@@ -413,18 +492,16 @@ def manage_existing_key(target_id, signed_plan, operator):
     if proposal is None:
         raise ProvisioningCheckError("The key proposal changed. Preview the policy again.")
     if approved["kind"] == "remove":
+        if removal_guard.review(target, policies, eligibility, inventory, operator).held:
+            raise ProvisioningCheckError("Removals exceed a profile threshold. Review and approve the whole removal plan.")
         placement = FortiGateKeyPlacement.objects.get(pk=approved["placement"])
         with fortigate_access(target) as (token, ca_path):
             remove_key_from_group(
                 target.origin, target.vdom, token, ca_path, target.profile, placement.group, placement.entry,
                 skip_certificate_validation=target.skip_certificate_validation,
             )
-        remote_removal.verify_removal(target, inventory, profile_request(target, include_key_names=True), approved)
-        FortiGateKeyRemoval.objects.create(
-            **ownership.scope(target), policy=policy, remote_key_id=placement.remote_key_id,
-            group=placement.group, entry=placement.entry, vlan=placement.vlan, operator=operator,
-        )
-        placement.delete()
+        remote_removal.verify_removals(target, inventory, profile_request(target, include_key_names=True), [approved])
+        record_removals(target, [approved], operator)
         return policy, "remove"
     credential = credentials[proposal.person.external_id if approved["remote"] else proposal.person.local_id]
     placement = ownership.record(
@@ -473,8 +550,16 @@ def sync_preview(request, pk):
     addition = checked_user = error = approval = None
     policy_preview = selected_policy = None
     policy_counts = []
-    remote_approval = None
-    if request.method == "POST" and "management_approval" in request.POST:
+    remote_approval = large_removal_approval = removal_review = None
+    if request.method == "POST" and "large_removal_approval" in request.POST:
+        try:
+            count = apply_large_removal(pk, request.POST["large_removal_approval"], request.user)
+        except (DiscoveryError, ProvisioningCheckError) as exc:
+            error = str(exc)
+        else:
+            messages.success(request, f"Removed and verified {count} FortiGate key entries.")
+            return redirect("fortigate_sync_preview", pk=pk)
+    elif request.method == "POST" and "management_approval" in request.POST:
         try:
             policy, action = manage_existing_key(pk, request.POST["management_approval"], request.user)
         except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
@@ -520,6 +605,9 @@ def sync_preview(request, pk):
                     approval_data = remote_apply.approval_data(target, selected_policy, policy_preview, request.user, inventory)
                     if approval_data:
                         remote_approval = signing.dumps(approval_data, salt=remote_apply.SALT)
+                removal_review = removal_guard.review(target, policies, rows, inventory, request.user)
+                if removal_review.held:
+                    large_removal_approval = removal_guard.approval(target, removal_review, inventory, request.user)
                 removals = list(remote_removal.proposals(target, selected_policy, rows, inventory, request.user))
                 policy_preview.extend(removals)
                 totals = Counter(change.action for change in policy_preview)
@@ -565,4 +653,5 @@ def sync_preview(request, pk):
         "addition": addition, "checked_user": checked_user, "error": error, "approval": approval,
         "policies": policies, "selected_policy": selected_policy,
         "policy_preview": policy_preview, "policy_counts": policy_counts, "remote_approval": remote_approval,
+        "removal_review": removal_review, "large_removal_approval": large_removal_approval,
     })

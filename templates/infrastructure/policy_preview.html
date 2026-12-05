@@ -36,7 +36,9 @@
           </td>
           <td>{{ change.reason }}</td>
           <td>
-            {% if change.management_approval %}
+            {% if change.management_action == "remove" and large_removal_approval %}
+            Held for batch approval
+            {% elif change.management_approval %}
             <form method="post">
               {% csrf_token %}
               <button class="button secondary row-action" name="management_approval" value="{{ change.management_approval }}">

@@ -17,6 +17,7 @@ urlpatterns = [
     path("infrastructure/fortigate/<uuid:pk>/profile/", infrastructure.target_profile, name="fortigate_profile"),
     path("infrastructure/fortigate/<uuid:pk>/placement/", infrastructure.placement_preview, name="fortigate_placement"),
     path("infrastructure/fortigate/<uuid:pk>/sync-preview/", infrastructure.sync_preview, name="fortigate_sync_preview"),
+    path("infrastructure/<uuid:pk>/removal-threshold/", infrastructure.removal_threshold, name="fortigate_removal_threshold"),
     path("infrastructure/fortigate/<uuid:pk>/policies/", infrastructure.target_policies, name="fortigate_policies"),
     path("infrastructure/fortigate/<uuid:pk>/policies/new/", infrastructure.deployment_policy, name="deployment_policy_new"),
     path("infrastructure/fortigate/<uuid:pk>/policies/<int:policy_pk>/", infrastructure.deployment_policy, name="deployment_policy_edit"),

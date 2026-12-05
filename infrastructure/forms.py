@@ -213,3 +213,13 @@ def parse_groups(entries):
         seen.add(label)
         groups.append(ExistingGroup(label, vlan, used))
     return groups
+
+
+class RemovalThresholdForm(forms.Form):
+    profile_scope = forms.CharField(widget=forms.HiddenInput)
+    max_removals = forms.IntegerField(
+        min_value=0, max_value=1_000_000, label="Maximum removals before extra approval",
+    )
+    max_percent = forms.IntegerField(
+        min_value=0, max_value=100, label="Maximum percentage of managed keys before extra approval",
+    )

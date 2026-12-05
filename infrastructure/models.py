@@ -147,3 +147,18 @@ class FortiGateKeyReplacement(models.Model):
     revision = models.PositiveIntegerField()
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     occurred_at = models.DateTimeField(auto_now_add=True)
+
+
+class FortiGateRemovalThreshold(models.Model):
+    target = models.ForeignKey(FortiGate, on_delete=models.PROTECT)
+    origin = models.URLField(max_length=255)
+    vdom = models.CharField(max_length=35)
+    profile = models.CharField(max_length=100)
+    max_removals = models.PositiveIntegerField(default=5)
+    max_percent = models.PositiveSmallIntegerField(default=25, validators=[MaxValueValidator(100)])
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["target", "origin", "vdom", "profile"], name="unique_removal_threshold_scope"),
+            models.CheckConstraint(condition=models.Q(max_percent__lte=100), name="removal_threshold_percent_at_most_100"),
+        ]

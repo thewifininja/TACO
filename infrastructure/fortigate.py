@@ -260,8 +260,19 @@ def add_key_to_group(origin, vdom, token, ca_file, profile, group, entry, passph
 
 @sensitive_variables("token")
 def remove_key_from_group(origin, vdom, token, ca_file, profile, group, entry, *, skip_certificate_validation=False):
-    commands = key_edit_commands(profile, group, entry, "default", None)[:5]
-    commands.extend([f'delete "{entry}"', "end", "next", "end", "next", "end", ""])
+    remove_keys_from_profile(
+        origin, vdom, token, ca_file, profile, [(group, entry)],
+        skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token")
+def remove_keys_from_profile(origin, vdom, token, ca_file, profile, entries, *, skip_certificate_validation=False):
+    commands = ["config wireless-controller mpsk-profile", f'edit "{profile}"', "config mpsk-group"]
+    for group, entry in entries:
+        key_edit_commands(profile, group, entry, "default", None)  # Validate all interpolated names.
+        commands.extend([f'edit "{group}"', "config mpsk-key", f'delete "{entry}"', "end", "next"])
+    commands.extend(["end", "next", "end", ""])
     upload_config_script(
         origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation,
     )

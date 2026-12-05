@@ -120,7 +120,11 @@ FortiGate receives only the selected entry’s passphrase and a non-secret revis
 
 Complete a successful source sync and apply the updated group mapping. **Preview whole policy** shows a **Remove** row when a user is absent from the applied group and has no other matching policy on the profile. Choose **Remove key** to approve that individual change. TACO verifies the remaining entries and records the removal. The encrypted PSK stays in TACO for potential future use.
 
-The recorded placement must belong to the policy. For pilot entries recorded before policy association was added, use **Confirm ownership** while the user is still eligible. A failed sync, stale mapping, or conflicting policy prevents a removal proposal. Scheduled removal and configurable large-change thresholds remain future work.
+The recorded placement must belong to the policy. For pilot entries recorded before policy association was added, use **Confirm ownership** while the user is still eligible. A failed sync, stale mapping, or conflicting policy prevents a removal proposal.
+
+Under **Preview PSK sync → Removal thresholds**, set the maximum count and percentage for ordinary removals. The defaults are five keys and 25% of the TACO-managed keys present on the selected profile. A value of zero holds every removal. TACO counts proposed removals across all policies on that profile. Exceeding either limit holds the entire removal batch, and the preview lists each affected key.
+
+Review the list and choose **Approve and apply all listed removals**. The approval is tied to the operator, exact plan, thresholds, and live inventory. It expires after ten minutes. If any of those inputs change, open a fresh preview before approving. TACO checks the resulting inventory and audits each verified removal. If FortiGate returns an ambiguous result, inspect live inventory before issuing a new approval.
 
 ### Check one local key for the FortiGate lab
 

@@ -57,16 +57,17 @@ def proposals(target, policy, eligibility, inventory, operator):
         )
 
 
-def verify_removal(target, before, after, approved):
+def verify_removals(target, before, after, approvals):
     expected = deepcopy({group["name"]: group for group in profile_groups(target, before)})
     observed = {group["name"]: group for group in profile_groups(target, after)}
-    group = expected[approved["group"]]
-    group["key_names"].remove(approved["entry"])
-    group["key_count"] -= 1
-    group.get("key_client_limits", {}).pop(approved["entry"], None)
-    revisions = group.get("key_revisions", {})
-    revisions.pop(approved["entry"], None)
-    if not revisions:
-        group.pop("key_revisions", None)
+    for approved in approvals:
+        group = expected[approved["group"]]
+        group["key_names"].remove(approved["entry"])
+        group["key_count"] -= 1
+        group.get("key_client_limits", {}).pop(approved["entry"], None)
+        revisions = group.get("key_revisions", {})
+        revisions.pop(approved["entry"], None)
+        if not revisions:
+            group.pop("key_revisions", None)
     if expected != observed:
-        raise ProvisioningCheckError("FortiGate did not confirm the exact removal. Review live inventory.")
+        raise ProvisioningCheckError("FortiGate did not confirm the exact removal plan. Review live inventory.")

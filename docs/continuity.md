@@ -24,7 +24,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 
 ## Next milestone
 
-All four pilot placements have been recorded, and an approved client-limit update succeeded on an existing remote entry. Approved remote revocation is implemented and verified. On-demand replacement is implemented and verified by revision read-back. Configurable large-change thresholds and scheduled reconciliation are next. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
+All four pilot placements have been recorded, and an approved client-limit update succeeded on an existing remote entry. Approved remote revocation, on-demand replacement, and per-profile removal thresholds are implemented and verified. Scheduled reconciliation is next. Start with scheduled previews, then carry the removal guard into the write path. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
 
 ### Provisioning design to resume
 
@@ -45,7 +45,7 @@ All four pilot placements have been recorded, and an approved client-limit updat
 
 8. **Bulk key regeneration.** Let an administrator select users and review the affected keys, then run regeneration immediately or schedule it once for a specific date and time. Recheck the selection before execution and require a fresh approval if it changes. Coordinate replacement-key delivery with deployment. Recurring rotation is outside the pilot and can be reconsidered if a concrete use case comes up.
 
-Implement scoped approvals and change thresholds before enabling unattended FortiGate writes. Design administrator notifications and PSK delivery together so they can share SMTP settings while retaining separate permissions, templates, and audit events.
+Carry the removal guard into scheduled reconciliation before enabling unattended FortiGate writes. Design administrator notifications and PSK delivery together so they can share SMTP settings while retaining separate permissions, templates, and audit events.
 
 ## Progress log
 
@@ -107,7 +107,8 @@ Implement scoped approvals and change thresholds before enabling unattended Fort
 | 2026-12-04 | Ran a disposable FortiGate lifecycle test with sample identities and generated dummy keys. | Verified group creation, addition to an existing group, scoped client-limit changes, isolated removal, and cleanup. FortiGate accepted the rotation script, but inventory did not expose a changed credential. Automated reconciliation remains unverified. For this pilot, an operator can confirm rotation by comparing the expected dummy PSK with the value revealed in the FortiGate GUI. A Wi-Fi association test is outside that acceptance check. |
 | 2026-12-04 | Verified an approved existing-group addition through TACO using a sample directory and a live disposable FortiGate profile. | Synced changed membership, generated keys, added one key, and confirmed the neighbor and two No change rows. Removed the disposable profile, rolled back local fixtures, and verified the original inventory. |
 | 2026-12-04 | Verified approved remote-key removal with a sample directory and a disposable live FortiGate profile. | An unapplied mapping and a failed sync blocked removal. The approved change removed only the intended key, preserved its neighbor, and recorded the event. Cleaned up the fixture and verified the original inventory. All 72 tests passed on SQLite and PostgreSQL. |
-| 2026-12-04 | Added on-demand replacement for managed FortiGate keys. | Verified a dummy remote replacement on live FortiOS. The new revision marker appeared, neighboring entries stayed intact, and both preview rows showed No change. The isolated fixture remains available for GUI comparison of the actual passphrase. All 73 tests passed on SQLite and PostgreSQL. |
+| 2026-12-04 | Added on-demand replacement for managed FortiGate keys. | Verified a dummy remote replacement on live FortiOS. The new revision marker appeared, neighboring entries stayed intact, and both preview rows showed No change. The operator revealed the dummy passphrase in the FortiGate GUI and confirmed it matched the replacement stored in TACO. All 73 tests passed on SQLite and PostgreSQL. |
+| 2026-12-04 | Added per-profile approval thresholds for removals. | Dummy-user app tests cover count and percentage holds, failed syncs, stale approvals, and replay. A disposable FortiGate profile verified routine and batch removals, preservation of the neighboring key, and cleanup without changes to the original inventory. |
 
 ## Workstation development
 

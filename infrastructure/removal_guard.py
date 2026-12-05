@@ -1,0 +1,73 @@
+import hashlib
+import json
+from dataclasses import dataclass
+
+from django.core import signing
+
+from . import ownership, remote_removal
+from .models import FortiGateKeyPlacement, FortiGateRemovalThreshold
+from .provisioning import profile_groups
+
+
+SALT = "infrastructure.large-fortigate-removal"
+
+
+@dataclass(frozen=True)
+class Review:
+    changes: list
+    entries: list
+    managed: int
+    limit: int
+    percent: int
+    held: bool
+
+    @property
+    def removal_percent(self):
+        return 100 * len(self.entries) / self.managed if self.managed else 0
+
+
+def thresholds(target):
+    return FortiGateRemovalThreshold.objects.filter(**ownership.scope(target)).first() or FortiGateRemovalThreshold()
+
+
+def review(target, policies, eligibility, inventory, operator):
+    changes = []
+    for policy in policies:
+        changes.extend(remote_removal.proposals(target, policy, eligibility, inventory, operator))
+    entries = [ownership.unpack(change.management_approval, target.pk, operator) for change in changes]
+    entries.sort(key=lambda entry: entry["placement"])
+    bounds = thresholds(target)
+    if not entries:
+        return Review(changes, entries, 0, bounds.max_removals, bounds.max_percent, False)
+    live = {
+        (group["name"], entry, group["vlan"])
+        for group in profile_groups(target, inventory) for entry in group["key_names"]
+    }
+    managed = sum(
+        location in live for location in FortiGateKeyPlacement.objects.filter(
+            **ownership.scope(target),
+        ).values_list("group", "entry", "vlan")
+    )
+    held = len(entries) > bounds.max_removals or len(entries) * 100 > managed * bounds.max_percent
+    return Review(changes, entries, managed, bounds.max_removals, bounds.max_percent, held)
+
+
+def digest(target, review, inventory, operator):
+    payload = {
+        "operator": str(operator.pk), "target": str(target.pk), "profile": target.profile,
+        "managed": review.managed, "limit": review.limit, "percent": review.percent,
+        "entries": review.entries, "inventory": profile_groups(target, inventory),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def approval(target, review, inventory, operator):
+    return signing.dumps(digest(target, review, inventory, operator), salt=SALT)
+
+
+def approved(token, target, review, inventory, operator):
+    try:
+        value = signing.loads(token, salt=SALT, max_age=600)
+    except signing.BadSignature:
+        return False
+    return review.held and value == digest(target, review, inventory, operator)

@@ -3,7 +3,10 @@
 {% block content %}
 <header class="page-heading">
   <div><h1>PSK sync preview</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p></div>
-  <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Back to policies</a>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fortigate_removal_threshold' target.pk %}">Removal thresholds</a>
+    <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Back to policies</a>
+  </div>
 </header>
 {% if policies %}
 <form method="post" class="card editor stack">
@@ -41,6 +44,22 @@
   {% else %}
   <p class="muted">The proposed group already exists. This lab apply flow creates one new group with one key.</p>
   {% endif %}
+</section>
+{% endif %}
+{% if large_removal_approval %}
+<section class="card editor stack">
+  <h2>Large removal plan held</h2>
+  <p>{{ removal_review.entries|length }} of {{ removal_review.managed }} managed keys ({{ removal_review.removal_percent|floatformat:1 }}%) would be removed.
+    The limits are {{ removal_review.limit }} keys and {{ removal_review.percent }}%.</p>
+  <ul>
+    {% for item in removal_review.changes %}
+    <li>{{ item.person.name }} · {{ item.group }} · {{ item.entry }}</li>
+    {% endfor %}
+  </ul>
+  <form method="post">
+    {% csrf_token %}
+    <button class="button primary" name="large_removal_approval" value="{{ large_removal_approval }}">Approve and apply all listed removals</button>
+  </form>
 </section>
 {% endif %}
 {% if policy_preview is not None %}
