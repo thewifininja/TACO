@@ -96,6 +96,7 @@ nav a[aria-current="page"] {
 
 .shell { width: min(100%, 79rem); margin-inline: auto; }
 .main { min-width: 0; padding: clamp(2rem, 5vw, 4.4rem) clamp(1.25rem, 5vw, 4.8rem) 4rem; }
+.workspace .main:has(.table-scroll) { width: 100%; padding-inline: clamp(1.25rem, 3vw, 3rem); }
 h1 { font-size: clamp(2rem, 4.5vw, 3.55rem); font-weight: 720; line-height: 1.04; letter-spacing: -.055em; overflow-wrap: anywhere; }
 h2 { font-size: 1.13rem; line-height: 1.25; letter-spacing: -.025em; }
 .muted { color: var(--muted); }
@@ -333,6 +334,14 @@ input.revealed-psk { font: 650 1rem/1.5 var(--mono); }
   font-family: var(--mono);
 }
 .inline-key.is-revealed input[readonly] { color: #eef0f6; }
+.row-key-controls { display: flex; align-items: flex-start; gap: .5rem; }
+.row-key-controls > .icon-button { flex: none; }
+.row-key-controls .inline-key input[readonly] { width: clamp(8rem, 13vw, 22ch); }
+.remote-users-table :is(td, th):nth-child(-n+4) { min-width: 6rem; }
+.remote-users-table :is(td, th):is(:first-child, :nth-child(4)) { min-width: 9rem; }
+.remote-users-table td:nth-child(-n+4) { overflow-wrap: anywhere; }
+.remote-users-table .status { white-space: normal; }
+.remote-users-table .status::before { flex-shrink: 0; }
 .psk-eye { position: relative; display: grid; place-items: center; width: 1rem; height: 1rem; }
 .psk-eye::before { content: ""; width: .88rem; height: .88rem; border: 1.3px solid currentColor; border-radius: 70% 22%; transform: scaleY(.74) rotate(45deg); }
 .psk-eye::after { content: ""; position: absolute; width: .25rem; height: .25rem; border-radius: 50%; background: currentColor; }

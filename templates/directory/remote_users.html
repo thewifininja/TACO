@@ -24,7 +24,7 @@
   </div>
   {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Synced users">
-    <table>
+    <table class="remote-users-table">
       <thead><tr>
         <th scope="col" aria-label="User">{% include "components/column_filter.html" with heading="User" field=filters.user %}</th>
         <th scope="col" aria-label="Source">{% include "components/column_filter.html" with heading="Source" field=filters.source %}</th>
@@ -43,7 +43,7 @@
           <td>{% if identity.suspended %}<span class="status neutral">Suspended or archived</span>{% else %}<span class="status succeeded">Active</span>{% endif %}</td>
           {% if generate_url %}
           <td>
-            <div class="actions">
+            <div class="row-key-controls">
             {% if identity.remote_key_id and identity.can_edit_key %}
             {% url 'reveal_remote_psk' identity.remote_key_id as reveal_url %}
             {% include "credentials/inline_psk.html" with field_id=identity.remote_key_id display_name=identity.display_name %}
