@@ -21,10 +21,10 @@ def latest_success(source=None):
     ).order_by("-pk").first()
 
 
-def queue_sync(operator, source=None):
+def queue_sync(operator, source=None, *, scheduled=False):
     return SyncRun.objects.get_or_create(
         source=source or settings.DIRECTORY_SOURCE, status__in=ACTIVE_STATES,
-        defaults={"requested_by": operator},
+        defaults={"requested_by": operator, "scheduled": scheduled},
     )
 
 
@@ -88,14 +88,28 @@ def finish_sync(claim, *, snapshot=None, error=""):
     run = SyncRun.objects.select_for_update().filter(pk=claim.pk, claim_id=claim.claim_id).first()
     if run is None:
         return
-    if snapshot is not None:
+    previous = None
+    recovered = False
+    if snapshot is not None and not error:
+        from .sync_changes import backfill_digest, snapshot_digest
+
+        previous = latest_success(run.source)
+        if previous is not None and not previous.content_digest:
+            backfill_digest(previous)
+        last_attempt = SyncRun.objects.filter(source=run.source, pk__lt=run.pk).order_by("-pk").first()
+        recovered = last_attempt is not None and last_attempt.status == SyncRun.Status.FAILED
         save_snapshot(run, snapshot)
+        run.content_digest = snapshot_digest(snapshot)
     run.status = SyncRun.Status.FAILED if error else SyncRun.Status.SUCCEEDED
     run.error = error
     run.finished_at = timezone.now()
     run.claim_id = None
     run.leased_until = None
-    run.save(update_fields=["status", "error", "finished_at", "claim_id", "leased_until"])
+    run.save(update_fields=["status", "error", "finished_at", "claim_id", "leased_until", "content_digest"])
+    if run.status == SyncRun.Status.SUCCEEDED and snapshot is not None:
+        from .sync_changes import queue_changed_profiles
+
+        queue_changed_profiles(run, previous, recovered=recovered)
 
 
 def process_one(provider: DirectoryProvider, *, source=None):

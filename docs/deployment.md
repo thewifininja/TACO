@@ -102,11 +102,17 @@ Open **Preview PSK sync** to see changes for the selected FortiGate profile acro
 
 ### Schedule a read-only preview
 
-In **Infrastructure**, open the FortiGate with its pencil, then choose **MPSK profile → Scheduled previews**. Choose a frequency and save. Scheduling is off until you enable it. The first preview becomes due after one interval. Daily and weekly mean elapsed intervals of 24 hours and seven days. TACO displays the next run and history in the browser’s local time.
+In **Infrastructure**, open the FortiGate with its pencil, then choose **MPSK profile → Scheduled previews**. Choose a frequency for periodic drift checks and save. The first drift check becomes due after one interval. Daily and weekly mean elapsed intervals of 24 hours and seven days. TACO displays times in the browser’s local time.
 
-The worker previews the profile currently selected for that FortiGate connection. After downtime it runs one overdue preview and schedules the next from the new start time. **Run history** includes successes and failures. TACO keeps the 20 most recent runs and preserves the last successful result through a series of failures. Saved results show proposals and any removal hold. Choose **Open live preview** to verify current inventory and manually approve changes. To pause future runs, choose **Off**.
+The worker previews the profile currently selected for that FortiGate connection. After downtime it runs one overdue drift check and schedules the next from the new start time. Input changes also queue read-only previews for affected profiles, even when periodic checks are off. **Run history** identifies the trigger and records successes and failures. TACO keeps the 20 most recent runs and preserves the last successful result through a series of failures. Saved results show proposals and any removal hold. Choose **Open live preview** to verify current inventory and manually approve changes. Choose **Off** to pause periodic drift checks.
 
 The worker needs network access to the FortiGate management interface and the same `fortigate_key` secret as the web service to read the saved API token. The standard Compose configuration mounts that secret on both services.
+
+### Schedule a remote source
+
+In **Remote User Sources**, open **Sync details** for a named source, then choose **Schedule sync**. The schedule starts off. Choose a frequency and save to run the first sync after one interval. A disabled source pauses scheduled syncs, and an existing queued or running sync covers an interval that becomes due.
+
+A successful sync queues a preview if it changes the proposed group membership or the identity details used by a FortiGate policy. Unchanged imports preserve the current applied mapping. Group membership updates still require review and application in **User Groups**, which queues another preview when those changes take effect. Local user, key, and deployment policy edits can also queue previews. A failed sync keeps the last good snapshot and blocks removal proposals based on that source.
 
 ### Apply a new remote MPSK group
 

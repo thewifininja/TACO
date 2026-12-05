@@ -5,6 +5,7 @@ from django.core import signing
 
 from credentials.models import MAX_KEY_CLIENTS, KeyClientLimit
 from directory.models import LocalGroup, RemoteUserGroup
+from taco.schedule_forms import IntervalForm
 
 from .placement import ExistingGroup
 
@@ -231,13 +232,5 @@ class RemovalThresholdForm(forms.Form):
     )
 
 
-class PreviewScheduleForm(forms.Form):
+class PreviewScheduleForm(IntervalForm):
     profile_scope = forms.CharField(widget=forms.HiddenInput)
-    interval_minutes = forms.TypedChoiceField(
-        label="Preview frequency", required=False, coerce=int, empty_value=None,
-        choices=[
-            ("", "Off"), (15, "Every 15 minutes"), (60, "Every hour"),
-            (360, "Every 6 hours"), (720, "Every 12 hours"),
-            (1440, "Daily"), (10080, "Weekly"),
-        ],
-    )

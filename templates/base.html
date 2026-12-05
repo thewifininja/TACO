@@ -19,7 +19,7 @@
     {% if user.is_authenticated and user.is_staff %}
     {% with route=request.resolver_match.url_name|default:"" %}
     <nav aria-label="Main navigation">
-      <a href="{% url 'directory' %}" {% if route == 'directory' or 'directory_connection_' in route or route == 'directory_sample_new' %}aria-current="page"{% endif %}>
+      <a href="{% url 'directory' %}" {% if route == 'directory' or 'directory_connection_' in route or route == 'directory_sample_new' or route == 'directory_sync_schedule' %}aria-current="page"{% endif %}>
         <span class="nav-icon directory-icon" aria-hidden="true"></span> Remote User Sources
       </a>
       <a href="{% url 'remote_users' %}" {% if route == 'remote_users' or route == 'edit_remote_psk' %}aria-current="page"{% endif %}>

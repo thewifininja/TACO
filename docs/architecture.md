@@ -24,7 +24,7 @@ Support independent external connections running side by side. A school could sy
 
 Identify imported users, groups, and OUs by connection and provider object ID. Names and emails are display and search attributes. Where records overlap across connections, any account linking must be explicit. Adapters advertise the capabilities they support, so rules can use Google OUs where available and use groups for a provider that exposes a different organizational model.
 
-Administrators can add and manage multiple Google Workspace connections from the Remote User Sources table and source-type picker. A persistent connection has a stable UUID, an immutable provider customer ID, and an encrypted service account key. The worker dispatches queued work by connection, and the source details select the relevant source. Remote Users reads the latest successful sync per source, with optional source and name/email filters. Sample data is selected explicitly and stays outside the configured-source list. Disabling a connection or editing its credentials invalidates active syncs and retains the last successful snapshot. Scheduled syncs and additional adapters are future work.
+Administrators can add and manage multiple Google Workspace connections from the Remote User Sources table and source-type picker. A persistent connection has a stable UUID, an immutable provider customer ID, and an encrypted service account key. The worker dispatches queued work by connection and queues due syncs for enabled named sources. Remote Users reads the latest successful sync per source, with optional source and name/email filters. Sample data is selected explicitly and stays outside the configured-source list. Disabling a connection or editing its credentials invalidates active syncs and retains the last successful snapshot.
 
 ## Google Workspace pilot
 
@@ -56,6 +56,8 @@ The remote issuance pilot below defines credential scope. Confirm secure handoff
 ### Scheduled FortiGate previews
 
 The worker claims due schedules backed by PostgreSQL. Each schedule belongs to a FortiGate connection, management address, VDOM, and selected MPSK profile. A row lock advances the next run atomically with creating a run record. A uniqueness constraint prevents overlapping claims for the same schedule. Timed-out runs are marked failed, and their workers can no longer publish.
+
+A successful source import compares a normalized snapshot digest and checks only groups used by active FortiGate policies for changes to projected membership or applied identities. Equivalent snapshots preserve applied mappings. Applied membership, local user edits, credential changes, and deployment policy edits also mark affected profiles in the same database transaction. The worker coalesces pending changes per profile and records whether each preview was triggered by an input change, a periodic drift check, or both.
 
 Scheduled runs read live inventory and reuse the interactive planner without an operator or approval token. They store action counts and non-secret proposal details while preserving the last successful result through failures. Manual changes use a fresh interactive preview and the existing server-side approval checks.
 

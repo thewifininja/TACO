@@ -4,6 +4,7 @@ from dataclasses import replace
 from django.core import signing
 
 from credentials.remote_psk import latest_run
+from directory.membership import application_is_current
 from directory.models import SyncRun
 
 from .eligibility import Person
@@ -23,7 +24,7 @@ def candidates(target, policy, eligibility, inventory):
         return
     application = mapped.applications.order_by("-pk").first()
     rule = getattr(mapped, "rule", None)
-    if not application or application.snapshot_id != run.pk or not rule or application.rule_revision != rule.revision:
+    if not application_is_current(application, rule, run):
         return
     groups = {group["name"]: group for group in profile_groups(target, inventory)}
     applied = set(mapped.members.values_list("identity__external_id", flat=True))

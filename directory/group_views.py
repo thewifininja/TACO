@@ -15,7 +15,7 @@ from taco.views import require_operator
 from .group_forms import GroupTypeForm, LocalGroupForm, RemoteMembershipRuleForm, RemoteUserGroupForm
 from .local_views import save_form
 from .membership import (
-    MembershipError, apply_preview, available_snapshot, build_plan, matching_snapshot,
+    MembershipError, application_is_current, apply_preview, available_snapshot, build_plan, matching_snapshot,
     preview_token, revision_payload,
 )
 from .models import DirectoryConnection, LocalGroup, RemoteGroupRule, RemoteUserGroup
@@ -160,11 +160,7 @@ def remote_membership_context(request, group, action):
             plan = build_plan(group, rule, snapshot)
             if available_snapshot(group.connection).pk != snapshot.pk:
                 raise MembershipError("The source changed. Refresh the preview.")
-            if (
-                not latest_apply
-                or latest_apply.snapshot_id != snapshot.pk
-                or latest_apply.rule_revision != rule.revision
-            ):
+            if not application_is_current(latest_apply, rule, snapshot):
                 token = preview_token(revision)
         except MembershipError as exc:
             blocked = str(exc)

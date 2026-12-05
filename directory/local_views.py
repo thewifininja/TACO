@@ -14,6 +14,7 @@ from credentials.forms import (
     GeneratePskForm, KeyConstraintsForm, ManualKeySettingsForm, ManualPskForm, PskGenerationSettingsForm,
 )
 from credentials.models import LocalPsk, PskEvent
+from infrastructure.preview_events import active_policies, queue_profiles
 from taco.views import require_operator
 
 from . import local_bulk
@@ -249,8 +250,17 @@ def local_user_edit(request, pk=None, *, psk_only=False):
                     return redirect(psk_editor_url(form.instance.pk))
             except psk.PskError as error:
                 form.add_error(None, str(error))
-    elif form.is_bound and save_form(form, request, "Local user saved."):
-        return redirect("local_users")
+    elif form.is_bound:
+        previous_groups = list(identity.groups.values_list("pk", flat=True)) if identity else []
+
+        def queue_affected_profiles(record):
+            if form.has_changed():
+                queue_profiles(active_policies().filter(
+                    Q(local_group_id__in=previous_groups) | Q(local_group__identities=record),
+                ))
+
+        if save_form(form, request, "Local user saved.", after_save=queue_affected_profiles):
+            return redirect("local_users")
     if identity and request.user.is_superuser and action is None:
         context = edit_user_psk(request, identity, None, legacy=psk_only)
     return render(request, "directory/local_edit.html", {

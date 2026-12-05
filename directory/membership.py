@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from django.core import signing
 from django.db import transaction
 
+from infrastructure.preview_events import active_policies, queue_profiles
+
 from .models import DirectoryConnection, Identity, RemoteGroupApply, RemoteGroupMember, RemoteGroupRule, RemoteUserGroup, SyncRun
 from .policy import evaluate
 from .sync import latest_success
@@ -66,6 +68,14 @@ def preview_token(payload):
     return signing.dumps(payload, salt="remote-group-membership")
 
 
+def application_is_current(application, rule, snapshot):
+    if not application or not rule or application.rule_revision != rule.revision:
+        return False
+    return application.snapshot_id == snapshot.pk or (
+        bool(snapshot.content_digest) and application.snapshot.content_digest == snapshot.content_digest
+    )
+
+
 @transaction.atomic
 def apply_preview(group, operator, token):
     connection = DirectoryConnection.objects.select_for_update().defer("encrypted_key").get(pk=group.connection_id)
@@ -80,6 +90,7 @@ def apply_preview(group, operator, token):
         raise MembershipError("The mapping, sync, or membership changed. Review the latest preview.")
 
     plan = build_plan(group, rule, snapshot)
+    last_application = group.applications.order_by("-pk").first()
     group.members.all().delete()
     RemoteGroupMember.objects.bulk_create([
         RemoteGroupMember(group=group, identity=identity) for identity in [*plan.added, *plan.kept]
@@ -88,6 +99,8 @@ def apply_preview(group, operator, token):
         group=group, snapshot=snapshot, rule_revision=rule.revision, operator=operator,
         added=len(plan.added), removed=len(plan.removed), kept=len(plan.kept),
     )
+    if plan.added or plan.removed or not application_is_current(last_application, rule, snapshot):
+        queue_profiles(active_policies().filter(remote_group=group))
     return plan
 
 

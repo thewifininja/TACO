@@ -20,11 +20,11 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 - Both Compose configurations validated. The Docker daemon denied access to its socket when asked to build the image. The Docker image, PostgreSQL 17 container, and GHCR workflow still need a live run. A GitHub Actions workflow is configured to smoke-test Compose and publish versioned images after tag verification.
 - FortiGate discovery, placement previews, and new-group provisioning were exercised on FortiOS 7.6.6. The pilot provisioned and read back two local and two remote keys. Deployment policies drive VLAN selection, placement, capacity, and client limits. Confirmed ownership records, existing-group reconciliation, and VAP attachment remain pending.
 - The Google adapter succeeded against a pilot Workspace tenant, and TACO generated encrypted keys for the active remote users. Larger directory throughput remains unverified.
-- Direct group membership is implemented. Nested groups, additional provider adapters, scheduled imports, and directory snapshot retention controls remain open. Existing-entry updates, revocation, rotation, and scheduled writes remain open.
+- Direct group membership and scheduled imports are implemented. Nested groups, additional provider adapters, and directory snapshot retention controls remain open. Applying FortiGate changes remains manual.
 
 ## Next milestone
 
-All four pilot placements have been recorded, and an approved client-limit update succeeded on an existing remote entry. Approved remote revocation, on-demand replacement, and per-profile removal thresholds are implemented and verified. FortiGate previews can run on a schedule, while applying changes still requires a fresh live preview and manual approval. Remote source scheduling remains open. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
+All four pilot placements have been recorded, and an approved client-limit update succeeded on an existing remote entry. Approved remote revocation, on-demand replacement, and per-profile removal thresholds are implemented and verified. Named remote sources can sync on a schedule. Input changes queue FortiGate previews and periodic drift checks are available. Group membership and FortiGate changes still require manual approval. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
 
 ### Provisioning design to resume
 
@@ -118,6 +118,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-04 | Removed the maximum content width from table screens and aligned Remote Users key actions. | Verified that the Remote Users table fits the dummy data at laptop width, scrolls within its card at phone width, and keeps the key field, eye, and pencil on one line. Checked the full-width layout on the main tables at 1,920 pixels. |
 | 2026-12-04 | Put remote group membership mapping and preview in the group editor. | Verified that local and remote pencils align and applied a dummy mapping from the unified editor at phone width. |
 | 2026-12-04 | Added scheduled FortiGate previews with saved results and run history. | Verified the worker and browser workflow with dummy users, failure recovery, claim expiry, and the removal hold without an approval token. A temporary read-only schedule returned all four live pilot entries and was rolled back. All 79 tests passed on SQLite and PostgreSQL. |
+| 2026-12-05 | Added per-source sync schedules and change-triggered FortiGate previews. | A dummy scheduled source run changed one user and produced a saved preview without apply controls. Tests cover unchanged imports, source and profile scoping, manual mapping application, coalescing with drift checks, and failure handling. |
 
 ## Workstation development
 

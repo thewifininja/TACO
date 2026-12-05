@@ -29,6 +29,7 @@ from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, 
 from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, PreviewScheduleForm, RemovalThresholdForm, policy_values
 from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGatePreviewRun, FortiGatePreviewSchedule, FortiGateProfileCreation, FortiGateRemovalThreshold
 from .placement import plan_placement
+from .preview_events import active_policies, queue_profiles
 from .policy_preview import policy_credentials, preview_policy, preview_profile
 from .provisioning import ProvisioningCheckError, plan_key_addition
 from .sync_plan import build_sync_preview
@@ -240,6 +241,8 @@ def deployment_policy(request, pk, policy_pk=None):
                 form.add_error("name", "A policy with this name already exists on this profile.")
             else:
                 group_type, group_id = data["user_group"].split(":")
+                fields = ("name", "priority", "local_group_id", "remote_group_id", *POLICY_SETTINGS)
+                original = tuple(getattr(policy, field) for field in fields) if policy else None
                 if policy is None:
                     policy = DeploymentPolicy(target=target, origin=target.origin, vdom=target.vdom, profile=target.profile)
                 policy.name = data["name"]
@@ -248,7 +251,9 @@ def deployment_policy(request, pk, policy_pk=None):
                 policy.remote_group_id = int(group_id) if group_type == "remote" else None
                 for name in POLICY_SETTINGS:
                     setattr(policy, name, data[name])
-                policy.save()
+                if original != tuple(getattr(policy, field) for field in fields):
+                    policy.save()
+                    queue_profiles(active_policies().filter(pk=policy.pk))
                 messages.success(request, "Deployment policy saved.")
                 return redirect("fortigate_policies", pk=pk)
 
@@ -400,6 +405,8 @@ def removal_threshold(request, pk):
         else:
             settings = {name: form.cleaned_data[name] for name in ("unlimited", "max_removals", "max_percent")}
             FortiGateRemovalThreshold.objects.update_or_create(**ownership.scope(target), defaults=settings)
+            if any(getattr(bounds, name) != value for name, value in settings.items()):
+                queue_profiles(active_policies().filter(target=target))
             messages.success(request, "Removal thresholds saved.")
             return redirect("fortigate_profile", pk=pk)
     return render(request, "infrastructure/removal_threshold.html", {"target": target, "form": form})

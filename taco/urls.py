@@ -31,6 +31,7 @@ urlpatterns = [
     path("directory/connections/sample/new/", directory.edit_connection, {"provider": "mock"}, name="directory_sample_new"),
     path("directory/connections/new/", directory.edit_connection, name="directory_connection_new"),
     path("directory/connections/<uuid:pk>/", directory.edit_connection, name="directory_connection_edit"),
+    path("directory/connections/<uuid:pk>/schedule/", directory.sync_schedule, name="directory_sync_schedule"),
     path("sync/", directory.request_sync, name="sync"),
     path("policy/local/", local_views.local_preview, name="local_preview"),
     path("local-users/", local_views.local_users, name="local_users"),

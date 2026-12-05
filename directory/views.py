@@ -1,4 +1,5 @@
 import re
+from datetime import timedelta
 
 from django.conf import settings
 from django import forms
@@ -8,6 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Max, Q
+from django.utils import timezone
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -18,7 +20,9 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 from credentials import psk, remote_psk
 from credentials.forms import PskGenerationSettingsForm
 from credentials.models import RemotePsk
+from infrastructure.preview_events import active_policies, queue_profiles
 from taco.list_forms import OperatorListFilter
+from taco.schedule_forms import IntervalForm
 from taco.views import require_operator
 
 from .connection_forms import GoogleConnectionForm, SampleConnectionForm
@@ -141,6 +145,33 @@ def request_sync(request):
     return HttpResponseRedirect(source_url(
         "directory", connection, builtin=request.GET.get("source") == "builtin",
     ))
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+@transaction.atomic
+def sync_schedule(request, pk):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    connections = DirectoryConnection.objects.defer("encrypted_key")
+    if request.method == "POST":
+        connections = connections.select_for_update()
+    connection = get_object_or_404(connections, pk=pk)
+    form = IntervalForm(
+        request.POST if request.method == "POST" else None,
+        initial={"interval_minutes": connection.sync_interval_minutes},
+    )
+    if form.is_valid():
+        interval = form.cleaned_data["interval_minutes"]
+        if interval != connection.sync_interval_minutes:
+            connection.sync_interval_minutes = interval
+            connection.next_sync_at = timezone.now() + timedelta(minutes=interval) if interval else None
+            connection.save(update_fields=["sync_interval_minutes", "next_sync_at"])
+        messages.success(request, "Directory sync schedule saved.")
+        return HttpResponseRedirect(source_url("directory", connection) + "#source-details")
+    return render(request, "directory/sync_schedule.html", {"connection": connection, "form": form})
 
 
 @login_required
@@ -316,6 +347,8 @@ def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOG
                 connection.save()
                 if instance and {"subject", "enabled", "service_account_key"}.intersection(form.changed_data):
                     invalidate_active_syncs(connection)
+                if instance and {"enabled", "name"}.intersection(form.changed_data):
+                    queue_profiles(active_policies().filter(remote_group__connection=connection))
                 messages.success(request, "Directory connection saved.")
                 return HttpResponseRedirect(source_url("directory", connection))
 

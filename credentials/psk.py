@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import transaction
 
 from directory.models import LocalIdentity
+from infrastructure.preview_events import queue_local_user
 
 from .models import LocalPsk, PskEvent, RemotePsk
 
@@ -82,6 +83,7 @@ def save(identity_id, operator, plaintext, action, expected_revision):
     credential.revision = revision + 1
     credential.save()
     PskEvent.objects.create(credential=credential, operator=operator, action=action)
+    queue_local_user(identity_id)
 
 
 @transaction.atomic
@@ -117,3 +119,4 @@ def save_constraints(identity_id, operator, *, mode, maximum, expected_revision)
     credential.constraints_revision += 1
     credential.save(update_fields=["client_limit_mode", "max_key_clients", "constraints_revision"])
     PskEvent.objects.create(credential=credential, operator=operator, action=PskEvent.Action.CONSTRAINT)
+    queue_local_user(identity_id)

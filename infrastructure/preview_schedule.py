@@ -3,7 +3,8 @@ from collections import Counter
 from datetime import timedelta
 
 from django.db import OperationalError, transaction
-from django.db.models import F
+from django.db.models import F, Q
+from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 
 from .eligibility import evaluate_policies
@@ -27,14 +28,25 @@ def claim_due(now):
         status=FortiGatePreviewRun.Status.RUNNING, started_at__lte=now - RUN_TIMEOUT,
     ).update(status=FortiGatePreviewRun.Status.FAILED, finished_at=now, error="The worker did not finish this preview.")
     schedule = FortiGatePreviewSchedule.objects.select_for_update(of=("self",)).filter(
-        interval_minutes__isnull=False, next_run_at__lte=now,
+        Q(change_pending_at__lte=now) | Q(interval_minutes__isnull=False, next_run_at__lte=now),
         origin=F("target__origin"), vdom=F("target__vdom"), profile=F("target__profile"),
-    ).exclude(runs__status=FortiGatePreviewRun.Status.RUNNING).order_by("next_run_at", "pk").first()
+    ).exclude(runs__status=FortiGatePreviewRun.Status.RUNNING).order_by(
+        Least(
+            Coalesce("change_pending_at", "next_run_at"), Coalesce("next_run_at", "change_pending_at"),
+        ).asc(nulls_last=True), "pk",
+    ).first()
     if schedule is None:
         return None
-    schedule.next_run_at = now + timedelta(minutes=schedule.interval_minutes)
-    schedule.save(update_fields=["next_run_at"])
-    return FortiGatePreviewRun.objects.create(schedule=schedule, started_at=now)
+    trigger = FortiGatePreviewRun.Trigger
+    change_due = schedule.change_pending_at is not None and schedule.change_pending_at <= now
+    drift_due = schedule.interval_minutes and schedule.next_run_at is not None and schedule.next_run_at <= now
+    if change_due:
+        schedule.change_pending_at = None
+    if drift_due:
+        schedule.next_run_at = now + timedelta(minutes=schedule.interval_minutes)
+    schedule.save(update_fields=["change_pending_at", "next_run_at"])
+    reason = trigger.BOTH if change_due and drift_due else trigger.CHANGE if change_due else trigger.DRIFT
+    return FortiGatePreviewRun.objects.create(schedule=schedule, started_at=now, trigger=reason)
 
 
 def collect_result(target):

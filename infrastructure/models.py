@@ -172,6 +172,7 @@ class FortiGatePreviewSchedule(models.Model):
     profile = models.CharField(max_length=100)
     interval_minutes = models.PositiveIntegerField(null=True, validators=[MinValueValidator(15), MaxValueValidator(10080)])
     next_run_at = models.DateTimeField(null=True, db_index=True)
+    change_pending_at = models.DateTimeField(null=True, db_index=True)
 
     class Meta:
         constraints = [
@@ -187,10 +188,16 @@ class FortiGatePreviewRun(models.Model):
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
 
+    class Trigger(models.TextChoices):
+        DRIFT = "drift", "Periodic drift check"
+        CHANGE = "change", "Input change"
+        BOTH = "both", "Input change and drift check"
+
     schedule = models.ForeignKey(FortiGatePreviewSchedule, on_delete=models.CASCADE, related_name="runs")
     started_at = models.DateTimeField()
     finished_at = models.DateTimeField(null=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING)
+    trigger = models.CharField(max_length=8, choices=Trigger.choices, default=Trigger.DRIFT)
     error = models.TextField(blank=True)
     result = models.JSONField(default=dict)
 

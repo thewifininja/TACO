@@ -12,6 +12,7 @@ from directory.models import DirectoryConnection
 from directory.providers import MockWorkspace
 from directory.google_workspace import WorkspaceDirectory
 from directory.sync import process_one
+from directory.sync_schedule import queue_due
 from infrastructure.preview_schedule import process_one as process_preview
 
 
@@ -39,7 +40,8 @@ class Command(BaseCommand):
 
         while not stopping.is_set():
             try:
-                processed = process_one(provider)
+                processed = queue_due()
+                processed = process_one(provider) or processed
                 sources = DirectoryConnection.objects.filter(enabled=True).values_list("pk", flat=True)
                 for source in sources:
                     if stopping.is_set():
