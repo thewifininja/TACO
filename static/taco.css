@@ -459,16 +459,40 @@ input.revealed-psk { font: 650 1rem/1.5 var(--mono); }
 
 .key-client-limit:not(.policy-field-grid) { display: grid; gap: .75rem; }
 
-.policy-plan-counts {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  background: var(--surface);
+.sync-workspace > * + * { margin-top: 1rem; }
+.sync-workspace .page-heading { margin-bottom: 0; }
+.sync-views { display: flex; flex-wrap: wrap; gap: .4rem; }
+.sync-views [aria-current="page"], .sync-plan-filters [aria-pressed="true"] {
+  background: #382a28;
+  border-color: #765043;
+  color: #ffd2b4;
+}
+.sync-hold { border-color: #69383f; background: #292126; }
+.sync-hold h2 { color: #ffb4b0; }
+.sync-hold .operator-list-scroll { max-height: min(15rem, 40dvh); }
+.sync-destructive.button { color: #ffb4b0; border-color: #875057; }
+.sync-destructive.button:hover { background: #41282b; }
+.sync-addition-details { display: flex; flex-wrap: wrap; gap: .65rem 1.4rem; }
+.sync-addition-details dt, .sync-matches { color: var(--muted); font-size: .8rem; }
+.sync-matches summary { cursor: pointer; margin-top: .3rem; }
+.sync-plan-tools, .sync-plan-filters { display: flex; flex-wrap: wrap; gap: .45rem; }
+.sync-plan-tools {
+  justify-content: space-between;
+  align-items: center;
+  padding: .65rem 1rem;
   border-top: 1px solid var(--line);
 }
-.policy-plan-counts > div { padding: .65rem 1rem; }
-.policy-plan-counts > div + div { border-left: 1px solid var(--line); }
-.policy-plan-counts dt { color: var(--muted); font-size: .82rem; }
-.policy-plan-counts dd { font-size: 1.2rem; font-weight: 650; }
-@media (max-width: 480px) {
-  .policy-plan-counts > div { padding-inline: .6rem; }
-}
+.sync-plan-tools[hidden] { display: none; }
+.sync-plan-tools input { flex: 1 1 14rem; max-width: 23rem; }
+.sync-plan-tools select { width: auto; max-width: 100%; }
+.sync-plan-filters .button { min-height: 2.05rem; padding: .3rem .6rem; }
+.sync-plan-filters span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.sync-plan table { min-width: 44rem; }
+.sync-workspace :is(th, td) { padding-inline: 1rem; }
+.sync-workspace td { overflow-wrap: anywhere; }
+.sync-result-detail { margin-top: .3rem; max-width: 31ch; font-size: .8rem; }
+.sync-row-policy { margin-top: .3rem; font-size: .75rem; color: #ffd2b4; }
+.sync-approvals { border-top: 1px solid var(--line); }
+.sync-approvals summary { padding: .7rem 1rem; cursor: pointer; font-weight: 650; }
+.sync-approvals form { border-top: 1px solid var(--line); }
+.sync-plan-footer { border-top: 1px solid var(--line); padding: .55rem 1rem; font-size: .8rem; }

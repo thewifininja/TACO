@@ -1,6 +1,6 @@
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from tempfile import NamedTemporaryFile
 
 from django.contrib import messages
@@ -30,7 +30,7 @@ from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, 
 from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, RemovalThresholdForm, policy_values
 from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGateProfileCreation, FortiGateRemovalThreshold
 from .placement import plan_placement
-from .policy_preview import policy_credentials, preview_policy
+from .policy_preview import PolicyChange, policy_credentials, preview_policy, preview_profile
 from .provisioning import ProvisioningCheckError, plan_key_addition
 from .target_forms import FortiGateForm, NewProfileForm
 from .token import decrypt_token, encrypt_token
@@ -354,15 +354,30 @@ def apply_group_addition(target_id, signed_plan, user):
 def apply_remote_group(target_id, signed_plan, operator):
     approved = remote_apply.unpack(signed_plan, target_id, operator)
     target = get_object_or_404(FortiGate.objects.select_for_update(), pk=target_id)
-    connection = get_object_or_404(DirectoryConnection.objects.select_for_update(), pk=approved["connection"])
     policies = list(policies_for(target))
+    profile_plan = approved.get("profile_plan", False)
+    if profile_plan:
+        lock_removal_sources(policies)
+        policies = list(policies_for(target))
+        connection = get_object_or_404(DirectoryConnection, pk=approved["connection"])
+    else:
+        connection = get_object_or_404(DirectoryConnection.objects.select_for_update(), pk=approved["connection"])
     policy = next((item for item in policies if item.pk == approved["policy"] and item.remote_group_id
                    and item.remote_group.connection_id == connection.pk), None)
     if policy is None:
         raise ProvisioningCheckError("The remote deployment policy changed. Preview the policy again.")
     inventory = profile_request(target, include_key_names=True)
-    plan = preview_policy(target, policy, evaluate_policies(policies), policy_credentials(policy), inventory)
-    if remote_apply.approval_data(target, policy, plan, operator, inventory) != approved:
+    eligibility = evaluate_policies(policies)
+    if profile_plan:
+        plan, credentials = next(
+            (plan, credentials) for item, plan, credentials in preview_profile(target, policies, eligibility, inventory)
+            if item == policy
+        )
+    else:
+        credentials = policy_credentials(policy)
+        plan = preview_policy(target, policy, eligibility, credentials, inventory)
+    reviewed = list(ownership.proposals(target, policy, plan, credentials, inventory, operator))
+    if remote_apply.approval_data(target, policy, reviewed, operator, inventory, profile_plan=profile_plan) != approved:
         raise ProvisioningCheckError("The remote proposal changed or was already applied. Preview the policy again.")
     keys = remote_apply.key_payload(connection, approved)
     with fortigate_access(target) as (token, ca_path):
@@ -378,10 +393,39 @@ def apply_remote_group(target_id, signed_plan, operator):
                 target.origin, target.vdom, token, ca_path, target.profile, approved["group"], *key, **options,
             )
     remote_apply.verify_group(profile_request(target, include_key_names=True), target.profile, approved)
-    for external_id, credential in policy_credentials(policy).items():
+    for external_id, credential in credentials.items():
         if external_id in approved["entries"]:
             ownership.record(target, credential, approved["group"], approved["entries"][external_id], approved["vlan"], operator, remote=True, policy=policy, deployed_revision=approved["revisions"][external_id][0])
     return policy, approved["group"], len(keys)
+
+
+def build_sync_preview(target, policies, selected, rows, inventory, operator):
+    if selected:
+        credentials = policy_credentials(selected)
+        plan = preview_policy(target, selected, rows, credentials, inventory)
+        plans = [(selected, plan, credentials)]
+        changes = []
+    else:
+        plans = preview_profile(target, policies, rows, inventory)
+        changes = [PolicyChange(row.person, "Blocked", "Priority conflict.") for row in rows if row.winner is None]
+
+    additions = []
+    for policy, plan, credentials in plans:
+        reviewed = list(ownership.proposals(target, policy, plan, credentials, inventory, operator))
+        changes.extend(replace(change, policy=policy) for change in reviewed)
+        if policy.remote_group_id:
+            data = remote_apply.approval_data(target, policy, reviewed, operator, inventory, profile_plan=selected is None)
+            if data:
+                additions.append({
+                    "policy": policy, "group": data["group"], "count": len(data["entries"]),
+                    "approval": signing.dumps(data, salt=remote_apply.SALT),
+                })
+
+    removals = removal_guard.review(target, policies, rows, inventory, operator)
+    changes.extend(change for change in removals.changes if selected is None or change.policy == selected)
+    if selected is None:
+        changes.sort(key=lambda change: (change.person.name.casefold(), change.person.source, change.action))
+    return changes, additions, removals
 
 
 @login_required
@@ -548,9 +592,15 @@ def sync_preview(request, pk):
     policies = list(policies_for(target))
     rows = evaluate_policies(policies)
     addition = checked_user = error = approval = None
-    policy_preview = selected_policy = None
+    policy_preview = None
+    policy_id = request.POST.get("policy", request.POST.get("local_policy", request.GET.get("policy")))
+    selected_policy = next((policy for policy in policies if str(policy.pk) == policy_id), None)
+    show_users = request.GET.get("view") == "users" or "identity" in request.POST or "approval" in request.POST
+    preview_url = reverse("fortigate_sync_preview", args=[pk])
+    policy_url = f"{preview_url}?policy={selected_policy.pk}" if selected_policy else preview_url
     policy_counts = []
-    remote_approval = large_removal_approval = removal_review = None
+    remote_batches = []
+    large_removal_approval = removal_review = None
     if request.method == "POST" and "large_removal_approval" in request.POST:
         try:
             count = apply_large_removal(pk, request.POST["large_removal_approval"], request.user)
@@ -558,10 +608,10 @@ def sync_preview(request, pk):
             error = str(exc)
         else:
             messages.success(request, f"Removed and verified {count} FortiGate key entries.")
-            return redirect("fortigate_sync_preview", pk=pk)
+            return redirect(policy_url)
     elif request.method == "POST" and "management_approval" in request.POST:
         try:
-            policy, action = manage_existing_key(pk, request.POST["management_approval"], request.user)
+            _, action = manage_existing_key(pk, request.POST["management_approval"], request.user)
         except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
             error = str(exc)
         else:
@@ -571,15 +621,15 @@ def sync_preview(request, pk):
                 "replace": "FortiGate confirmed the new key revision.",
             }[action]
             messages.success(request, message)
-            return redirect(f"{reverse('fortigate_sync_preview', args=[pk])}?policy={policy.pk}")
+            return redirect(policy_url)
     elif request.method == "POST" and "remote_approval" in request.POST:
         try:
-            policy, group, count = apply_remote_group(pk, request.POST["remote_approval"], request.user)
+            _, group, count = apply_remote_group(pk, request.POST["remote_approval"], request.user)
         except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
             error = str(exc)
         else:
             messages.success(request, f"Provisioned and verified {count} remote key(s) in {group}.")
-            return redirect(f"{reverse('fortigate_sync_preview', args=[pk])}?policy={policy.pk}")
+            return redirect(policy_url)
     elif request.method == "POST" and "approval" in request.POST:
         try:
             applied = apply_group_addition(pk, request.POST["approval"], request.user)
@@ -587,34 +637,23 @@ def sync_preview(request, pk):
             error = str(exc)
         else:
             messages.success(request, f"Created {applied.group} and confirmed key entry {applied.entry} on FortiGate.")
-            return redirect("fortigate_sync_preview", pk=pk)
-    elif request.method == "POST" and ("policy" in request.POST or "local_policy" in request.POST):
-        policy_id = request.POST.get("policy", request.POST.get("local_policy"))
-        selected_policy = next((policy for policy in policies if str(policy.pk) == policy_id), None)
-        if selected_policy is None:
+            return redirect(f"{preview_url}?view=users")
+    elif not show_users and policies and (request.method == "GET" or policy_id is not None):
+        if policy_id and selected_policy is None:
             error = "Choose a deployment policy for this profile."
         else:
-            credentials = policy_credentials(selected_policy)
             try:
                 inventory = profile_request(target, include_key_names=True)
-                policy_preview = list(ownership.proposals(
-                    target, selected_policy, preview_policy(target, selected_policy, rows, credentials, inventory),
-                    credentials, inventory, request.user,
-                ))
-                if selected_policy.remote_group_id:
-                    approval_data = remote_apply.approval_data(target, selected_policy, policy_preview, request.user, inventory)
-                    if approval_data:
-                        remote_approval = signing.dumps(approval_data, salt=remote_apply.SALT)
-                removal_review = removal_guard.review(target, policies, rows, inventory, request.user)
+                policy_preview, remote_batches, removal_review = build_sync_preview(
+                    target, policies, selected_policy, rows, inventory, request.user,
+                )
                 if removal_review.held:
                     large_removal_approval = removal_guard.approval(target, removal_review, inventory, request.user)
-                removals = list(remote_removal.proposals(target, selected_policy, rows, inventory, request.user))
-                policy_preview.extend(removals)
                 totals = Counter(change.action for change in policy_preview)
                 actions = ["Add", "Update", "No change", "Blocked"]
                 if totals["Replace"]:
                     actions.insert(2, "Replace")
-                if removals:
+                if totals["Remove"]:
                     actions.insert(2, "Remove")
                 policy_counts = [(action, totals[action]) for action in actions]
             except (DiscoveryError, ProvisioningCheckError) as exc:
@@ -644,14 +683,11 @@ def sync_preview(request, pk):
                     )
             except (DiscoveryError, ProvisioningCheckError) as exc:
                 error = str(exc)
-    if selected_policy is None and request.method == "GET":
-        selected_policy = next((item for item in policies if str(item.pk) == request.GET.get("policy")), None)
-    counts = Counter(row.status for row in rows)
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
     return render(request, "infrastructure/sync_preview.html", {
-        "target": target, "page": page, "counts": sorted(counts.items()),
+        "target": target, "page": page, "show_users": show_users,
         "addition": addition, "checked_user": checked_user, "error": error, "approval": approval,
-        "policies": policies, "selected_policy": selected_policy,
-        "policy_preview": policy_preview, "policy_counts": policy_counts, "remote_approval": remote_approval,
+        "policies": policies, "selected_policy": selected_policy, "policy_url": policy_url,
+        "policy_preview": policy_preview, "policy_counts": policy_counts, "remote_batches": remote_batches,
         "removal_review": removal_review, "large_removal_approval": large_removal_approval,
     })

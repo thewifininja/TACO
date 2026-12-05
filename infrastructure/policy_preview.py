@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from credentials.models import KeyClientLimit, LocalPsk, RemotePsk
 
 from .eligibility import Person
+from .models import DeploymentPolicy
 from .provisioning import (
     describe_client_limit, effective_constraints, key_identity, placements_for_policy, profile_groups,
 )
@@ -22,6 +23,7 @@ class PolicyChange:
     managed: bool = False
     management_action: str = ""
     management_approval: str = ""
+    policy: DeploymentPolicy | None = None
 
 
 def policy_credentials(policy):
@@ -36,7 +38,7 @@ def policy_credentials(policy):
     return {key.external_id: key for key in keys}
 
 
-def preview_policy(target, policy, eligibility, credentials, inventory):
+def preview_policy(target, policy, eligibility, credentials, inventory, *, placement_groups=None):
     groups = profile_groups(target, inventory)
     by_name = defaultdict(list)
     by_suffix = defaultdict(list)
@@ -77,7 +79,9 @@ def preview_policy(target, policy, eligibility, credentials, inventory):
 
     # Allocate the batch in one pass so all users share the same available capacity.
     pending.sort(key=lambda item: item[0].key_reference)
-    placement = placements_for_policy(groups, policy, requested=len(pending))
+    placement = placements_for_policy(
+        groups if placement_groups is None else placement_groups, policy, requested=len(pending),
+    )
     slots = (group for group in placement.groups for _ in range(group.add))
     for (person, entry, label, override), group in zip(pending, slots):
         reason = "Create this MPSK group and add the key." if group.create else "Add to an approved existing group."
@@ -89,6 +93,27 @@ def preview_policy(target, policy, eligibility, credentials, inventory):
                 entry=entry, client_limit=label, override=override,
             )
     return [changes[row.person.key_reference] for row in eligibility if policy in row.matches]
+
+
+def preview_profile(target, policies, eligibility, inventory):
+    """Allocate additions in policy priority order against shared profile capacity."""
+    groups = {group["name"]: dict(group) for group in profile_groups(target, inventory)}
+    winners = defaultdict(list)
+    for row in eligibility:
+        if row.winner is not None:
+            winners[row.winner.pk].append(row)
+
+    for policy in sorted(policies, key=lambda item: (item.priority, item.name, item.pk)):
+        credentials = policy_credentials(policy)
+        plan = preview_policy(
+            target, policy, winners[policy.pk], credentials, inventory, placement_groups=groups.values(),
+        )
+        for change in plan:
+            if change.action == "Add":
+                # Reserve new groups without treating them as approved existing groups.
+                group = groups.setdefault(change.group, {"name": change.group, "vlan": None, "key_count": 0})
+                group["key_count"] += 1
+        yield policy, plan, credentials
 
 
 def review_existing(person, matches, vlan, mode, maximum, label, override):

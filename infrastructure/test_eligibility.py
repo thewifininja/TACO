@@ -40,7 +40,7 @@ class SyncPreviewTests(TestCase):
         staff_policy = self.policy("Staff access", priority=10, vlan=911, local_group=staff)
         students_policy = self.policy("Student access", priority=20, vlan=912, local_group=students)
 
-        response = self.client.get(self.url)
+        response = self.client.get(self.url, {"view": "users"})
         rows = list(response.context["page"])
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].winner, staff_policy)
@@ -50,7 +50,7 @@ class SyncPreviewTests(TestCase):
 
         students_policy.priority = 10
         students_policy.save(update_fields=["priority"])
-        response = self.client.get(self.url)
+        response = self.client.get(self.url, {"view": "users"})
         row, = response.context["page"]
         self.assertIsNone(row.winner)
         self.assertEqual(row.status, "Priority conflict")
@@ -71,7 +71,7 @@ class SyncPreviewTests(TestCase):
                 run, _ = queue_sync(self.admin, connection.source)
                 SyncRun.objects.filter(pk=run.pk).update(status=SyncRun.Status.FAILED)
 
-        response = self.client.get(self.url)
+        response = self.client.get(self.url, {"view": "users"})
         rows = list(response.context["page"])
         self.assertEqual([row.person.source for row in rows], ["Source 1", "Source 2"])
         self.assertEqual([len(row.matches) for row in rows], [2, 2])
@@ -99,7 +99,7 @@ class SyncPreviewTests(TestCase):
             lab,
         ]}]}
         with patch("infrastructure.views.profile_request", return_value=inventory) as discover:
-            self.assertContains(self.client.get(self.url), "Check FortiGate")
+            self.assertContains(self.client.get(self.url, {"view": "users"}), "Check FortiGate")
             discover.assert_not_called()
             response = self.client.post(self.url, {"identity": identity.pk})
             discover.assert_called_once_with(self.target, include_key_names=True)
@@ -185,7 +185,7 @@ class SyncPreviewTests(TestCase):
                 self.assertContains(fresh, "2 concurrent clients max · Key override")
                 discover.side_effect = [empty, expected, expected]
                 applied = self.client.post(self.url, {"approval": fresh.context["approval"]})
-                self.assertRedirects(applied, self.url)
+                self.assertRedirects(applied, f"{self.url}?view=users")
                 create.assert_called_once()
                 self.assertEqual(create.call_args.args[-1], "changed-passphrase")
                 self.assertEqual(create.call_args.args[-2].max_key_clients, 2)
@@ -228,7 +228,7 @@ class SyncPreviewTests(TestCase):
             "key_client_limits": {entry: {"mode": "default", "maximum": 256} for entry in entries},
         }]}]}
         with patch("infrastructure.views.profile_request", return_value=inventory) as discover:
-            response = self.client.post(self.url, {"local_policy": policy.pk})
+            response = self.client.get(self.url, {"policy": policy.pk})
         discover.assert_called_once_with(self.target, include_key_names=True)
         plan = {change.person.identifier: change for change in response.context["policy_preview"]}
         self.assertEqual(plan["add-existing"].group, "Existing")
@@ -249,6 +249,41 @@ class SyncPreviewTests(TestCase):
             response = self.client.post(self.url, {"local_policy": policy.pk})
         self.assertContains(response, "did not return complete key names")
         self.assertIsNone(response.context["policy_preview"])
+
+    def test_profile_preview_resolves_overlap_and_shares_capacity_across_policies(self):
+        from unittest.mock import patch
+
+        groups = [LocalGroup.objects.create(name=label) for label in ("Staff", "Guests")]
+        policies = [
+            self.policy(group.name, priority=index + 1, vlan=210 + index, local_group=group)
+            for index, group in enumerate(groups)
+        ]
+        for policy in policies:
+            policy.max_profile_keys = 3
+            policy.allow_create = True
+            policy.prefix = "Campus"
+            policy.save()
+        for name, memberships in (("Overlap", groups), ("Staff only", groups[:1]),
+                                  ("First guest", groups[1:]), ("Second guest", groups[1:])):
+            user = LocalIdentity.objects.create(username=name.lower().replace(" ", "-"), display_name=name)
+            user.groups.add(*memberships)
+            LocalPsk.objects.create(identity=user, ciphertext=b"dummy", key_fingerprint="fixture")
+
+        inventory = {"profiles": [{"name": "Campus", "groups": []}]}
+        with patch("infrastructure.views.profile_request", return_value=inventory) as discover:
+            response = self.client.get(self.url)
+        discover.assert_called_once_with(self.target, include_key_names=True)
+        self.assertContains(response, "Proposed changes")
+        self.assertContains(response, "All deployment policies")
+        changes = response.context["policy_preview"]
+        self.assertEqual(len(changes), 4)
+        self.assertEqual(
+            [(change.person.name, change.action, change.group, change.policy) for change in changes],
+            [("First guest", "Add", "Campus-002", policies[1]),
+             ("Overlap", "Add", "Campus-001", policies[0]),
+             ("Second guest", "Blocked", "", policies[1]),
+             ("Staff only", "Add", "Campus-001", policies[0])],
+        )
 
     def test_whole_remote_policy_plans_only_applied_members_with_keys(self):
         from unittest.mock import patch
@@ -321,14 +356,14 @@ class SyncPreviewTests(TestCase):
             ):
                 remote_psk.issue_missing(DirectoryConnection.objects.filter(pk=connection.pk), self.admin)
                 access.return_value.__enter__.return_value = ("fixture", None)
-                preview = self.client.post(self.url, {"policy": policy.pk})
+                preview = self.client.get(self.url)
                 self.assertContains(preview, "Apply remote additions")
-                stale = preview.context["remote_approval"]
+                stale = preview.context["remote_batches"][0]["approval"]
                 remote_psk.save_constraints(connection.pk, "alex", self.admin, mode="specified", maximum=2, expected_revision=0)
                 rejected = self.client.post(self.url, {"remote_approval": stale})
                 self.assertContains(rejected, "proposal changed")
                 create.assert_not_called()
-                preview = self.client.post(self.url, {"policy": policy.pk})
+                preview = self.client.get(self.url)
                 self.assertContains(preview, "2 concurrent clients max")
                 self.assertContains(preview, "Key override")
                 entries = [change.entry for change in preview.context["policy_preview"]]
@@ -340,9 +375,9 @@ class SyncPreviewTests(TestCase):
                         for change in preview.context["policy_preview"]
                     },
                 }]}]}
-                discover.side_effect = [empty, live, live]
-                approval = {"remote_approval": preview.context["remote_approval"]}
-                self.assertRedirects(self.client.post(self.url, approval), f"{self.url}?policy={policy.pk}")
+                discover.side_effect = [empty, live, live, live]
+                approval = {"remote_approval": preview.context["remote_batches"][0]["approval"]}
+                self.assertRedirects(self.client.post(self.url, approval), self.url)
                 create.assert_called_once()
                 self.assertCountEqual([key[0] for key in create.call_args.args[-1]], entries)
                 self.assertCountEqual([key[2:] for key in create.call_args.args[-1]], [("specified", 2), ("default", None)])
@@ -380,7 +415,7 @@ class SyncPreviewTests(TestCase):
             proposal = self.client.post(self.url, {"policy": policy.pk})
             self.assertContains(proposal, "Confirm ownership")
             signed = proposal.context["policy_preview"][0].management_approval
-            self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), f"{self.url}?policy={policy.pk}")
+            self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), self.url)
             self.assertEqual(FortiGateKeyPlacement.objects.get().local_key, key)
             update.assert_not_called()
             key.client_limit_mode = "specified"
@@ -389,8 +424,8 @@ class SyncPreviewTests(TestCase):
             proposal = self.client.post(self.url, {"policy": policy.pk})
             self.assertContains(proposal, "Apply client limit")
             signed = proposal.context["policy_preview"][0].management_approval
-            discover.side_effect = [before, after, after]
-            self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), f"{self.url}?policy={policy.pk}")
+            discover.side_effect = [before, after, after, after]
+            self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), self.url)
             self.assertEqual(update.call_args.args[-4:], ("Lab", entry, "specified", 2))
             self.assertContains(self.client.post(self.url, {"management_approval": signed}), "proposal changed")
             update.assert_called_once()
@@ -453,8 +488,8 @@ class SyncPreviewTests(TestCase):
                                             operator=self.admin, added=0, removed=0, kept=0)
             response = self.client.post(self.url, {"policy": policy.pk})
             approval = response.context["policy_preview"][0].management_approval
-            discover.side_effect = [before, after, after]
-            self.assertRedirects(self.client.post(self.url, {"management_approval": approval}), f"{self.url}?policy={policy.pk}")
+            discover.side_effect = [before, after, after, after]
+            self.assertRedirects(self.client.post(self.url, {"management_approval": approval}), self.url)
             remove.assert_called_once()
             self.assertEqual(remove.call_args.args[-2:], ("Remote", "old-key"))
             self.assertFalse(FortiGateKeyPlacement.objects.filter(pk=placement.pk).exists())
@@ -500,8 +535,8 @@ class SyncPreviewTests(TestCase):
 
             preview = self.client.post(self.url, {"policy": policy.pk})
             approval = preview.context["policy_preview"][0].management_approval
-            discover.side_effect = [before, after, after]
-            self.assertRedirects(self.client.post(self.url, {"management_approval": approval}), f"{self.url}?policy={policy.pk}")
+            discover.side_effect = [before, after, after, after]
+            self.assertRedirects(self.client.post(self.url, {"management_approval": approval}), self.url)
             write.assert_called_once()
             self.assertEqual(write.call_args.args[-3:], (entry, "fixture-psk", 3))
             placement.refresh_from_db()
@@ -580,7 +615,7 @@ class SyncPreviewTests(TestCase):
                 operator=self.admin, added=0, removed=0, kept=0,
             )
             fresh = self.client.post(self.url, {"policy": policy.pk}).context["large_removal_approval"]
-            discover.side_effect = [before, after, after]
+            discover.side_effect = [before, after, after, after]
             self.assertRedirects(self.client.post(self.url, {"large_removal_approval": fresh}), self.url)
             self.assertEqual(batch.call_args.args[-1], [("Remote", "old-a"), ("Remote", "old-b")])
             self.assertEqual(FortiGateKeyRemoval.objects.count(), 2)

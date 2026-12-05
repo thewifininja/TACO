@@ -96,29 +96,29 @@ Policies are bound to the original management address, VDOM, and profile. They s
 
 Set a **Priority** on each policy. Lower numbers win among policies for the same profile, and equal top priorities produce a conflict for overlapping users. From **Deployment policies**, choose **Preview PSK sync**. The results show each user once per identity source, their matched policies, the selected VLAN, and whether a local PSK is available. A remote source with a failed or pending sync is flagged. This preview changes no credentials or FortiGate settings.
 
-### Preview a whole deployment policy
+### Preview a FortiGate profile
 
-From **Preview PSK sync**, select a local or remote deployment policy and choose **Preview whole policy**. For a remote policy, first apply the source mapping under **User Groups**. Only applied members with a stored key and a current successful sync qualify. TACO reads live inventory, resolves overlapping policies, and allocates available slots across the selected policy’s eligible users. Each row shows the proposed action, destination, and effective key limit. A matching key name is evidence for review. The preview compares the VLAN and client limit and never reads the local passphrase or changes FortiGate.
+Open **Preview PSK sync** to see changes for the selected FortiGate profile across all deployment policies. Search by user, MPSK group, or entry name, or filter by result and policy. Use **Refresh preview** to check FortiGate again. For a remote policy, first apply the source mapping under **User Groups**. Only applied members with a stored key and a current successful sync qualify. TACO reads live inventory once for the preview, resolves overlapping policies, and allocates available slots in policy priority order against shared profile capacity. Each row shows the proposed action, destination, and effective key limit. A matching key name is evidence for review. The preview compares the VLAN and client limit and never reads the local passphrase or changes FortiGate.
 
 ### Apply a new remote MPSK group
 
-When every row in a remote policy preview is an addition to the same new group, **Apply remote additions** creates that group with all approved keys in one request. TACO checks the policy, sync, key revisions, and live inventory again before applying. Afterward it reads back the group, VLAN, entries, and per-key client limits. Run the preview again to verify the result. If a remote policy has one pending addition to an approved existing group, the same action can add that single key without rewriting the group. Existing-group additions use the FortiOS configuration-script endpoint and reject passphrases containing characters the script cannot safely encode. Use the approved removal workflow below when a remote user loses access.
+Open **Remote additions ready to apply** to review eligible batches. **Apply remote additions** creates one new group with the listed policy’s approved keys in one request. A batch can also add one key to an approved existing group. TACO checks the policy, sync, key revisions, and live inventory again before applying. Afterward it reads back the group, VLAN, entries, and per-key client limits. Existing-group additions use the FortiOS configuration-script endpoint and reject passphrases containing characters the script cannot safely encode. Use the approved removal workflow below when a remote user loses access.
 
 ### Update a managed key’s client limit
 
 A successful TACO provision records the FortiGate target, profile, group, entry, VLAN, and associated key. To bring an existing pilot entry under management, verify its identity and location in the policy preview and select **Confirm ownership**. This records the placement in TACO.
 
-After changing a policy limit or per-key override, run **Preview whole policy**. Review the existing and proposed limits, then choose **Apply client limit** for the managed entry. TACO rechecks placement, policy, and live inventory before sending a FortiOS configuration script that sets only the client limit for that key. The FortiGate API account needs permission to run the configuration-script upload endpoint. TACO reports success only if inventory confirms the targeted limit and the other entries on the profile match their prior state.
+After changing a policy limit or per-key override, open **Profile changes**. Review the existing and proposed limits, then choose **Apply client limit** for the managed entry. TACO rechecks placement, policy, and live inventory before sending a FortiOS configuration script that sets only the client limit for that key. The FortiGate API account needs permission to run the configuration-script upload endpoint. TACO reports success only if inventory confirms the targeted limit and the other entries on the profile match their prior state.
 
 ### Deploy a replacement PSK
 
-After you explicitly regenerate or enter a replacement PSK in TACO, open the policy’s **Preview whole policy** and review **Replace key** for the managed entry. TACO records the deployed revision for new placements. Older placements with an unknown deployed revision can establish it by explicitly applying the current stored key.
+After you explicitly regenerate or enter a replacement PSK in TACO, open **Profile changes** and review **Replace key** for the managed entry. TACO records the deployed revision for new placements. Older placements with an unknown deployed revision can establish it by explicitly applying the current stored key.
 
 FortiGate receives only the selected entry’s passphrase and a non-secret revision marker in its comment. TACO checks that marker and the surrounding inventory before recording the deployment. The marker does not contain the PSK. Compare the actual passphrase in the FortiGate GUI when validating a pilot key. Existing-entry replacement uses the targeted FortiOS script, which rejects characters it cannot safely encode.
 
 ### Remove a managed remote key
 
-Complete a successful source sync and apply the updated group mapping. **Preview whole policy** shows a **Remove** row when a user is absent from the applied group and has no other matching policy on the profile. Choose **Remove key** to approve that individual change. TACO verifies the remaining entries and records the removal. The encrypted PSK stays in TACO for potential future use.
+Complete a successful source sync and apply the updated group mapping. **Profile changes** shows a **Remove** row when a user is absent from the applied group and has no other matching policy on the profile. Choose **Remove key** to approve that individual change. TACO verifies the remaining entries and records the removal. The encrypted PSK stays in TACO for potential future use.
 
 The recorded placement must belong to the policy. For pilot entries recorded before policy association was added, use **Confirm ownership** while the user is still eligible. A failed sync, stale mapping, or conflicting policy prevents a removal proposal.
 
@@ -128,7 +128,7 @@ Review the list and choose **Approve and apply all listed removals**. The approv
 
 ### Check one local key for the FortiGate lab
 
-Use a lab SSID with an existing MPSK profile. In the deployment policy for your test user’s local group, set the test VLAN. Under **Advanced placement**, enter the capacity limits and allow proposed group creation with a prefix. Open **Preview PSK sync** and choose **Check FortiGate** on the row for an enabled local user with a stored key and a winning policy. The check reads live inventory and shows the proposed group, VLAN, and entry name. New entry names include a shortened local username and a suffix tied to the TACO user and FortiGate.
+Use a lab SSID with an existing MPSK profile. In the deployment policy for your test user’s local group, set the test VLAN. Under **Advanced placement**, enter the capacity limits and allow proposed group creation with a prefix. Open **Preview PSK sync → Matched users** and choose **Check FortiGate** on the row for an enabled local user with a stored key and a winning policy. The check reads live inventory and shows the proposed group, VLAN, and entry name. New entry names include a shortened local username and a suffix tied to the TACO user and FortiGate.
 
 In the deployment policy’s **Wi-Fi key constraints** section, choose **Use profile default**, **Unlimited**, or **Set a maximum**. A custom limit allows 1–65,535 concurrent clients per key. The setting applies to keys created from the policy and appears in the approval preview. To make an exception, open the user’s **Wi-Fi PSK → Wi-Fi key constraints** and save a per-key limit. Choose **Inherit deployment policy** to clear the exception. TACO uses the effective value when creating the FortiGate entry.
 

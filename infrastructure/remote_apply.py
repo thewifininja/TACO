@@ -10,7 +10,7 @@ from .provisioning import ProvisioningCheckError, effective_constraints, profile
 SALT = "infrastructure.remote-psk-group"
 
 
-def approval_data(target, policy, plan, operator, inventory):
+def approval_data(target, policy, plan, operator, inventory, *, profile_plan=False):
     additions = [change for change in plan if change.action == "Add"]
     if not additions or any(change.action not in {"Add", "No change"} for change in plan):
         return None
@@ -43,6 +43,7 @@ def approval_data(target, policy, plan, operator, inventory):
         "entries": entries,
         "revisions": {name: [key.revision, key.constraints_revision] for name, key in credentials.items()},
         "client_limits": {name: list(effective_constraints(policy, key)[:2]) for name, key in credentials.items()},
+        **({"profile_plan": True} if profile_plan else {}),
     }
 
 

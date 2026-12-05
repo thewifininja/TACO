@@ -53,7 +53,7 @@ def proposals(target, policy, eligibility, inventory, operator):
         yield PolicyChange(
             person, "Remove", "The user was removed from the applied group and has no other matching policy on this profile.",
             group=placement.group, entry=placement.entry, managed=True, management_action="remove",
-            management_approval=signing.dumps(data, salt=SALT),
+            management_approval=signing.dumps(data, salt=SALT), policy=policy,
         )
 
 

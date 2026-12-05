@@ -1,112 +1,61 @@
 {% extends "base.html" %}
 {% block title %}PSK sync preview · TACO{% endblock %}
 {% block content %}
-<header class="page-heading">
-  <div><h1>PSK sync preview</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p></div>
-  <div class="actions">
-    <a class="button secondary" href="{% url 'fortigate_removal_threshold' target.pk %}">Removal thresholds</a>
-    <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Back to policies</a>
+<div class="sync-workspace">
+  <header class="page-heading">
+    <div><h1>PSK sync preview</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p></div>
+    <div class="actions">
+      <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>
+      <a class="button secondary" href="{% url 'fortigate_removal_threshold' target.pk %}">Removal thresholds</a>
+    </div>
+  </header>
+
+  {% url 'fortigate_sync_preview' target.pk as preview_url %}
+  <div class="sync-views" role="group" aria-label="Preview views">
+    <a class="button secondary" href="{{ preview_url }}"{% if not show_users %} aria-current="page"{% endif %}>Profile changes</a>
+    <a class="button secondary" href="{{ preview_url }}?view=users{% if selected_policy %}&amp;policy={{ selected_policy.pk }}{% endif %}"{% if show_users %} aria-current="page"{% endif %}>Matched users</a>
   </div>
-</header>
-{% if policies %}
-<form method="post" class="card editor stack">
-  {% csrf_token %}
-  <div>
-    <label for="sync-policy">Deployment policy</label>
-    <select id="sync-policy" name="policy" required>
-      <option value="">Choose a policy</option>
-      {% for policy in policies %}
-      <option value="{{ policy.pk }}"{% if policy == selected_policy %} selected{% endif %}>{{ policy.name }} · {{ policy.group_label }} · VLAN {{ policy.vlan }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  <div><button class="button primary" type="submit">Preview whole policy</button></div>
-</form>
-{% endif %}
-{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
-{% if addition %}
-<section class="card editor stack">
-  <h2>Proposed key addition</h2>
-  <dl>
-    <dt>User</dt><dd>{{ checked_user.person.name }}</dd>
-    <dt>MPSK group</dt><dd>{{ addition.group }}</dd>
-    <dt>VLAN</dt><dd>{{ addition.vlan }}</dd>
-    <dt>Entry name</dt><dd><code>{{ addition.entry }}</code></dd>
-    <dt>Per-key client limit</dt>
-    <dd>{{ addition.client_limit_label }} · {% if addition.constraints_override %}Key override{% else %}Deployment policy{% endif %}</dd>
-  </dl>
-  {% if approval %}
-  <p>Create this MPSK group and add this user’s existing key.</p>
-  <form method="post">
-    {% csrf_token %}
-    <button class="button primary" name="approval" value="{{ approval }}">Apply one group and key</button>
-  </form>
+
+  {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+
+  {% if show_users %}
+    {% include "infrastructure/sync_users.html" %}
+  {% elif policies %}
+    {% if large_removal_approval %}
+    <section class="card sync-hold" aria-labelledby="sync-hold-heading">
+      <div class="section-heading">
+        <div>
+          <h2 id="sync-hold-heading">Large removal plan held</h2>
+          <p>{{ removal_review.entries|length }} of {{ removal_review.managed }} managed keys ({{ removal_review.removal_percent|floatformat:1 }}%) would be removed across this profile. Limits are {{ removal_review.limit }} keys and {{ removal_review.percent }}%.</p>
+        </div>
+      </div>
+      <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Keys awaiting removal approval">
+        <table>
+          <thead><tr><th scope="col">User</th><th scope="col">MPSK group</th><th scope="col">Key entry</th></tr></thead>
+          <tbody>
+            {% for item in removal_review.changes %}
+            <tr><td>{{ item.person.name }}<div class="muted">{{ item.person.identifier }}</div></td><td>{{ item.group }}</td><td>{{ item.entry }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <form method="post" action="{{ policy_url }}" class="section-heading">
+        {% csrf_token %}
+        <button class="button secondary sync-destructive" name="large_removal_approval" value="{{ large_removal_approval }}">Approve and apply all listed removals</button>
+      </form>
+    </section>
+    {% endif %}
+    {% if policy_preview is not None %}
+      {% include "infrastructure/policy_preview.html" %}
+    {% else %}
+      <a class="button primary" href="{{ policy_url }}">Refresh preview</a>
+    {% endif %}
   {% else %}
-  <p class="muted">The proposed group already exists. This lab apply flow creates one new group with one key.</p>
+    <section class="card empty">
+      <h2>No deployment policies</h2>
+      <p class="muted">Create a policy for this profile to preview changes.</p>
+      <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Manage deployment policies</a>
+    </section>
   {% endif %}
-</section>
-{% endif %}
-{% if large_removal_approval %}
-<section class="card editor stack">
-  <h2>Large removal plan held</h2>
-  <p>{{ removal_review.entries|length }} of {{ removal_review.managed }} managed keys ({{ removal_review.removal_percent|floatformat:1 }}%) would be removed.
-    The limits are {{ removal_review.limit }} keys and {{ removal_review.percent }}%.</p>
-  <ul>
-    {% for item in removal_review.changes %}
-    <li>{{ item.person.name }} · {{ item.group }} · {{ item.entry }}</li>
-    {% endfor %}
-  </ul>
-  <form method="post">
-    {% csrf_token %}
-    <button class="button primary" name="large_removal_approval" value="{{ large_removal_approval }}">Approve and apply all listed removals</button>
-  </form>
-</section>
-{% endif %}
-{% if policy_preview is not None %}
-{% include "infrastructure/policy_preview.html" %}
-{% else %}
-{% if counts %}
-<dl class="metrics card stacked-card">
-  {% for status, count in counts %}
-  <div class="metric"><dt>{{ status }}</dt><dd>{{ count }}</dd></div>
-  {% endfor %}
-</dl>
-{% endif %}
-<section class="card table-card">
-  <div class="section-heading"><h2>Matched users <span class="muted">({{ page.paginator.count }})</span></h2></div>
-  <div class="table-scroll" tabindex="0" role="region" aria-label="PSK sync preview">
-    <table>
-      <thead><tr><th scope="col">User</th><th scope="col">Source</th><th scope="col">Matched policies</th><th scope="col">Selected policy</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-      <tbody>
-      {% for row in page %}
-      <tr>
-        <td>{{ row.person.name }}<div class="muted">{{ row.person.identifier }}</div></td>
-        <td>{{ row.person.source }}</td>
-        <td>{% for policy in row.matches %}{{ policy.name }} · {{ policy.priority }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td>
-        <td>{% if row.winner %}{{ row.winner.name }} · VLAN {{ row.winner.vlan }}{% else %}—{% endif %}</td>
-        <td>{{ row.status }}</td>
-        <td>
-          {% if row.status == "Local PSK available" %}
-          <form method="post">
-            {% csrf_token %}
-            <button class="button secondary row-action" name="identity" value="{{ row.person.local_id }}">Check FortiGate</button>
-          </form>
-          {% endif %}
-        </td>
-      </tr>
-      {% empty %}
-      <tr><td colspan="6" class="muted">No users match the saved policies for this profile.</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% if page.has_other_pages %}
-  <div class="section-heading">
-    {% if page.has_previous %}<a class="button secondary" href="{% querystring page=page.previous_page_number %}">Previous</a>{% endif %}
-    <span class="muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
-    {% if page.has_next %}<a class="button secondary" href="{% querystring page=page.next_page_number %}">Next</a>{% endif %}
-  </div>
-  {% endif %}
-</section>
-{% endif %}
+</div>
 {% endblock %}
