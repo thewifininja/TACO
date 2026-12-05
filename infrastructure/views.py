@@ -1,7 +1,6 @@
 from collections import Counter
-from contextlib import contextmanager
-from dataclasses import asdict, replace
-from tempfile import NamedTemporaryFile
+from dataclasses import asdict
+from datetime import timedelta
 
 from django.contrib import messages
 from django.core import signing
@@ -26,14 +25,16 @@ from taco.views import require_operator
 
 from . import ownership, remote_apply, remote_removal, removal_guard
 from .eligibility import evaluate_policies
-from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, create_group_with_keys, create_profile, discover, remove_key_from_group, remove_keys_from_profile, replace_key_passphrase, update_key_client_limit
-from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, RemovalThresholdForm, policy_values
-from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGateProfileCreation, FortiGateRemovalThreshold
+from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, create_group_with_keys, remove_key_from_group, remove_keys_from_profile, replace_key_passphrase, update_key_client_limit
+from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, PreviewScheduleForm, RemovalThresholdForm, policy_values
+from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGatePreviewRun, FortiGatePreviewSchedule, FortiGateProfileCreation, FortiGateRemovalThreshold
 from .placement import plan_placement
-from .policy_preview import PolicyChange, policy_credentials, preview_policy, preview_profile
+from .policy_preview import policy_credentials, preview_policy, preview_profile
 from .provisioning import ProvisioningCheckError, plan_key_addition
+from .sync_plan import build_sync_preview
 from .target_forms import FortiGateForm, NewProfileForm
-from .token import decrypt_token, encrypt_token
+from .profile import fortigate_access, policies_for, profile_request
+from .token import encrypt_token
 
 
 def require_infrastructure_admin(request):
@@ -95,28 +96,6 @@ def target_connection(request, pk=None):
                 return redirect("fortigate_profile", pk=target.pk)
     return render(request, "infrastructure/connection.html", {"form": form, "target": instance})
 
-
-@contextmanager
-@sensitive_variables("token")
-def fortigate_access(target):
-    token = decrypt_token(target)
-    with NamedTemporaryFile(mode="w", encoding="ascii") as ca:
-        if target.ca_pem:
-            ca.write(target.ca_pem)
-            ca.flush()
-        yield token, ca.name if target.ca_pem else None
-
-
-@sensitive_variables("token")
-def profile_request(target, name=None, *, include_key_names=False):
-    with fortigate_access(target) as (token, ca_path):
-        options = {"skip_certificate_validation": target.skip_certificate_validation}
-        if name is not None:
-            create_profile(target.origin, target.vdom, token, name, ca_path, **options)
-            return None
-        if include_key_names:
-            options["include_key_names"] = True
-        return discover(target.origin, target.vdom, token, ca_path, **options)
 
 
 def update_inventory(target):
@@ -218,12 +197,6 @@ def placement_preview(request, pk=None):
     })
 
 
-def policies_for(target):
-    return target.policies.filter(
-        origin=target.origin, vdom=target.vdom, profile=target.profile,
-    ).select_related("local_group", "remote_group__connection").defer(
-        "remote_group__connection__encrypted_key",
-    )
 
 
 @login_required
@@ -399,33 +372,6 @@ def apply_remote_group(target_id, signed_plan, operator):
     return policy, approved["group"], len(keys)
 
 
-def build_sync_preview(target, policies, selected, rows, inventory, operator):
-    if selected:
-        credentials = policy_credentials(selected)
-        plan = preview_policy(target, selected, rows, credentials, inventory)
-        plans = [(selected, plan, credentials)]
-        changes = []
-    else:
-        plans = preview_profile(target, policies, rows, inventory)
-        changes = [PolicyChange(row.person, "Blocked", "Priority conflict.") for row in rows if row.winner is None]
-
-    additions = []
-    for policy, plan, credentials in plans:
-        reviewed = list(ownership.proposals(target, policy, plan, credentials, inventory, operator))
-        changes.extend(replace(change, policy=policy) for change in reviewed)
-        if policy.remote_group_id:
-            data = remote_apply.approval_data(target, policy, reviewed, operator, inventory, profile_plan=selected is None)
-            if data:
-                additions.append({
-                    "policy": policy, "group": data["group"], "count": len(data["entries"]),
-                    "approval": signing.dumps(data, salt=remote_apply.SALT),
-                })
-
-    removals = removal_guard.review(target, policies, rows, inventory, operator)
-    changes.extend(change for change in removals.changes if selected is None or change.policy == selected)
-    if selected is None:
-        changes.sort(key=lambda change: (change.person.name.casefold(), change.person.source, change.action))
-    return changes, additions, removals
 
 
 @login_required
@@ -457,6 +403,61 @@ def removal_threshold(request, pk):
             messages.success(request, "Removal thresholds saved.")
             return redirect("fortigate_profile", pk=pk)
     return render(request, "infrastructure/removal_threshold.html", {"target": target, "form": form})
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+@transaction.atomic
+def preview_schedule(request, pk):
+    require_infrastructure_admin(request)
+    posted = request.method == "POST"
+    targets = FortiGate.objects.select_for_update() if posted else FortiGate.objects
+    target = get_object_or_404(targets.defer("encrypted_token", "ca_pem"), pk=pk)
+    if not target.profile:
+        return redirect("fortigate_profile", pk=pk)
+
+    schedules = FortiGatePreviewSchedule.objects.select_for_update() if posted else FortiGatePreviewSchedule.objects
+    schedule = schedules.filter(**ownership.scope(target)).first()
+    profile_scope = [str(pk), target.origin, target.vdom, target.profile]
+    form = PreviewScheduleForm(request.POST if posted else None, initial={
+        "profile_scope": signing.dumps(profile_scope, salt="fortigate-preview-schedule"),
+        "interval_minutes": schedule.interval_minutes if schedule else None,
+    })
+    if posted and form.is_valid():
+        try:
+            selected = signing.loads(form.cleaned_data["profile_scope"], salt="fortigate-preview-schedule")
+        except signing.BadSignature:
+            selected = None
+        if selected != profile_scope:
+            form.add_error(None, "The selected profile changed. Open its preview schedule again.")
+        else:
+            interval = form.cleaned_data["interval_minutes"]
+            if schedule is None and interval is not None:
+                schedule = FortiGatePreviewSchedule(**ownership.scope(target))
+            if schedule is not None and interval != schedule.interval_minutes:
+                schedule.interval_minutes = interval
+                schedule.next_run_at = timezone.now() + timedelta(minutes=interval) if interval else None
+                schedule.save()
+            messages.success(request, "Preview schedule saved.")
+            return redirect("fortigate_preview_schedule", pk=pk)
+
+    runs = schedule.runs.defer("result") if schedule else FortiGatePreviewRun.objects.none()
+    return render(request, "infrastructure/preview_schedule.html", {
+        "target": target, "form": form, "schedule": schedule, "runs": runs,
+    })
+
+
+@login_required
+@never_cache
+@require_safe
+def preview_run(request, pk, run_pk):
+    require_infrastructure_admin(request)
+    target = get_object_or_404(FortiGate.objects.defer("encrypted_token", "ca_pem"), pk=pk)
+    schedule = get_object_or_404(FortiGatePreviewSchedule, **ownership.scope(target))
+    run = get_object_or_404(schedule.runs, pk=run_pk, status=FortiGatePreviewRun.Status.SUCCEEDED)
+    page = Paginator(run.result["changes"], 50).get_page(request.GET.get("page"))
+    return render(request, "infrastructure/preview_run.html", {"target": target, "run": run, "page": page})
 
 
 def lock_removal_sources(policies):

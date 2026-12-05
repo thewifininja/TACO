@@ -53,6 +53,12 @@ The credentials module stores one current WPA2 key per enabled local identity in
 
 The remote issuance pilot below defines credential scope. Confirm secure handoff and removal timing before enabling automatic delivery or revocation. Validate FortiGate capabilities, API write boundaries, ownership, and revocation behavior in a lab before enabling infrastructure writes. Keep deployment mappings separate from credential issuance so changing a destination can reuse an existing credential.
 
+### Scheduled FortiGate previews
+
+The worker claims due schedules backed by PostgreSQL. Each schedule belongs to a FortiGate connection, management address, VDOM, and selected MPSK profile. A row lock advances the next run atomically with creating a run record. A uniqueness constraint prevents overlapping claims for the same schedule. Timed-out runs are marked failed, and their workers can no longer publish.
+
+Scheduled runs read live inventory and reuse the interactive planner without an operator or approval token. They store action counts and non-secret proposal details while preserving the last successful result through failures. Manual changes use a fresh interactive preview and the existing server-side approval checks.
+
 ### Proposed FortiGate placement
 
 Map a TACO access policy to an infrastructure target and access settings. The FortiGate adapter resolves those settings to a controller, VDOM, wireless profile, and one or more MPSK groups with the assigned VLAN. TACO user group membership and logical credential identity stay independent of physical placement. If Staff and Students both match for the same Wi-Fi scope, policy precedence selects one access result before placement.

@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 
 from django.core import signing
 
@@ -12,7 +13,7 @@ from .policy_preview import PolicyChange
 from .provisioning import ProvisioningCheckError, profile_groups
 
 
-def proposals(target, policy, eligibility, inventory, operator):
+def candidates(target, policy, eligibility, inventory):
     if policy.remote_group_id is None:
         return
     mapped = policy.remote_group
@@ -44,17 +45,27 @@ def proposals(target, policy, eligibility, inventory, operator):
             connection.name, "Removed from applied group", connection_id=connection.pk, external_id=external_id,
         )
         data = {
-            "operator": str(operator.pk), "target": str(target.pk), "origin": target.origin,
+            "target": str(target.pk), "origin": target.origin,
             "profile": target.profile, "vdom": target.vdom, "policy": policy.pk,
             "policy_revision": policy.updated_at.isoformat(), "kind": "remove",
             "placement": placement.pk, "group": placement.group, "entry": placement.entry,
             "vlan": placement.vlan, "application": application.pk, "group_inventory": group,
         }
-        yield PolicyChange(
+        change = PolicyChange(
             person, "Remove", "The user was removed from the applied group and has no other matching policy on this profile.",
             group=placement.group, entry=placement.entry, managed=True, management_action="remove",
-            management_approval=signing.dumps(data, salt=SALT), policy=policy,
+            policy=policy,
         )
+        yield change, data
+
+
+def proposals(target, policy, eligibility, inventory, operator):
+    for change, data in candidates(target, policy, eligibility, inventory):
+        yield sign_proposal(change, data, operator)
+
+
+def sign_proposal(change, data, operator):
+    return replace(change, management_approval=signing.dumps({**data, "operator": str(operator.pk)}, salt=SALT))
 
 
 def verify_removals(target, before, after, approvals):

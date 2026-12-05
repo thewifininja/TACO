@@ -100,6 +100,14 @@ Set a **Priority** on each policy. Lower numbers win among policies for the same
 
 Open **Preview PSK sync** to see changes for the selected FortiGate profile across all deployment policies. Search by user, MPSK group, or entry name, or filter by result and policy. Use **Refresh preview** to check FortiGate again. For a remote policy, first apply the source mapping under **User Groups**. Only applied members with a stored key and a current successful sync qualify. TACO reads live inventory once for the preview, resolves overlapping policies, and allocates available slots in policy priority order against shared profile capacity. Each row shows the proposed action, destination, and effective key limit. A matching key name is evidence for review. The preview compares the VLAN and client limit and never reads the local passphrase or changes FortiGate.
 
+### Schedule a read-only preview
+
+In **Infrastructure**, open the FortiGate with its pencil, then choose **MPSK profile → Scheduled previews**. Choose a frequency and save. Scheduling is off until you enable it. The first preview becomes due after one interval. Daily and weekly mean elapsed intervals of 24 hours and seven days. TACO displays the next run and history in the browser’s local time.
+
+The worker previews the profile currently selected for that FortiGate connection. After downtime it runs one overdue preview and schedules the next from the new start time. **Run history** includes successes and failures. TACO keeps the 20 most recent runs and preserves the last successful result through a series of failures. Saved results show proposals and any removal hold. Choose **Open live preview** to verify current inventory and manually approve changes. To pause future runs, choose **Off**.
+
+The worker needs network access to the FortiGate management interface and the same `fortigate_key` secret as the web service to read the saved API token. The standard Compose configuration mounts that secret on both services.
+
 ### Apply a new remote MPSK group
 
 Open **Remote additions ready to apply** to review eligible batches. **Apply remote additions** creates one new group with the listed policy’s approved keys in one request. A batch can also add one key to an approved existing group. TACO checks the policy, sync, key revisions, and live inventory again before applying. Afterward it reads back the group, VLAN, entries, and per-key client limits. Existing-group additions use the FortiOS configuration-script endpoint and reject passphrases containing characters the script cannot safely encode. Use the approved removal workflow below when a remote user loses access.

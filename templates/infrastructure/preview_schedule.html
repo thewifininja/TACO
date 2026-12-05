@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% load static tz %}
+{% block title %}Scheduled FortiGate previews · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Scheduled previews</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p></div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fortigate_profile' target.pk %}">MPSK profile</a>
+    <a class="button secondary" href="{% url 'fortigate_sync_preview' target.pk %}">Open live preview</a>
+  </div>
+</header>
+<form method="post" class="card editor stack">
+  {% csrf_token %}
+  {{ form.profile_scope }}{{ form.profile_scope.errors }}{{ form.non_field_errors }}
+  <p>TACO reads FortiGate inventory and saves the proposed changes. To apply a change, open a fresh live preview and review it there.</p>
+  {% include "infrastructure/policy_field.html" with field=form.interval_minutes %}
+  {% if schedule.next_run_at %}
+    <p class="muted">Next run <time data-local-time datetime="{{ schedule.next_run_at|date:'c' }}">{{ schedule.next_run_at|utc|date:"M j, Y · H:i T" }}</time></p>
+  {% else %}
+    <p class="muted">Scheduling is off.</p>
+  {% endif %}
+  <div><button class="button primary" type="submit">Save schedule</button></div>
+</form>
+<section class="card table-card operator-list-card" aria-labelledby="preview-history">
+  <div class="section-heading"><h2 id="preview-history">Run history</h2></div>
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Scheduled preview history">
+    <table>
+      <thead><tr><th scope="col">Started</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
+      <tbody>
+        {% for run in runs %}
+        <tr>
+          <td class="timestamp"><time data-local-time datetime="{{ run.started_at|date:'c' }}">{{ run.started_at|utc|date:"M j, Y · H:i T" }}</time></td>
+          <td><span class="status {{ run.status }}">{{ run.get_status_display }}</span></td>
+          <td>
+            {% if run.status == 'succeeded' %}
+              <a class="button secondary row-action" href="{% url 'fortigate_preview_run' target.pk run.pk %}">View saved preview</a>
+            {% elif run.error %}{{ run.error }}{% else %}—{% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="3" class="muted">No scheduled previews have run yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<script src="{% static 'local-time.js' %}" defer></script>
+{% endblock %}

@@ -163,3 +163,41 @@ class FortiGateRemovalThreshold(models.Model):
             models.UniqueConstraint(fields=["target", "origin", "vdom", "profile"], name="unique_removal_threshold_scope"),
             models.CheckConstraint(condition=models.Q(max_percent__lte=100), name="removal_threshold_percent_at_most_100"),
         ]
+
+
+class FortiGatePreviewSchedule(models.Model):
+    target = models.ForeignKey(FortiGate, on_delete=models.CASCADE)
+    origin = models.URLField(max_length=255)
+    vdom = models.CharField(max_length=35)
+    profile = models.CharField(max_length=100)
+    interval_minutes = models.PositiveIntegerField(null=True, validators=[MinValueValidator(15), MaxValueValidator(10080)])
+    next_run_at = models.DateTimeField(null=True, db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["target", "origin", "vdom", "profile"], name="unique_fortigate_preview_schedule",
+            ),
+        ]
+
+
+class FortiGatePreviewRun(models.Model):
+    class Status(models.TextChoices):
+        RUNNING = "running", "Running"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+
+    schedule = models.ForeignKey(FortiGatePreviewSchedule, on_delete=models.CASCADE, related_name="runs")
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.RUNNING)
+    error = models.TextField(blank=True)
+    result = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-started_at", "-pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["schedule"], condition=models.Q(status="running"), name="one_running_fortigate_preview",
+            ),
+        ]

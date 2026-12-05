@@ -31,10 +31,14 @@ def thresholds(target):
 
 
 def review(target, policies, eligibility, inventory, operator):
-    changes = []
+    changes, entries = [], []
     for policy in policies:
-        changes.extend(remote_removal.proposals(target, policy, eligibility, inventory, operator))
-    entries = [ownership.unpack(change.management_approval, target.pk, operator) for change in changes]
+        for change, entry in remote_removal.candidates(target, policy, eligibility, inventory):
+            if operator is not None:
+                change = remote_removal.sign_proposal(change, entry, operator)
+                entry = {**entry, "operator": str(operator.pk)}
+            changes.append(change)
+            entries.append(entry)
     entries.sort(key=lambda entry: entry["placement"])
     bounds = thresholds(target)
     if not entries or bounds.unlimited:

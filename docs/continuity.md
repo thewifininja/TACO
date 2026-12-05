@@ -24,7 +24,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 
 ## Next milestone
 
-All four pilot placements have been recorded, and an approved client-limit update succeeded on an existing remote entry. Approved remote revocation, on-demand replacement, and per-profile removal thresholds are implemented and verified. Scheduled reconciliation is next. Start with scheduled previews, then carry the removal guard into the write path. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
+All four pilot placements have been recorded, and an approved client-limit update succeeded on an existing remote entry. Approved remote revocation, on-demand replacement, and per-profile removal thresholds are implemented and verified. FortiGate previews can run on a schedule, while applying changes still requires a fresh live preview and manual approval. Remote source scheduling remains open. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
 
 ### Provisioning design to resume
 
@@ -117,6 +117,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-04 | Put the Wi-Fi key reveal toggle in the Local Users editor. | Verified in Chrome at phone width that revealing and hiding a dummy key preserves unsaved form edits. The editor uses the same administrator-only, audited endpoint as the users table. |
 | 2026-12-04 | Removed the maximum content width from table screens and aligned Remote Users key actions. | Verified that the Remote Users table fits the dummy data at laptop width, scrolls within its card at phone width, and keeps the key field, eye, and pencil on one line. Checked the full-width layout on the main tables at 1,920 pixels. |
 | 2026-12-04 | Put remote group membership mapping and preview in the group editor. | Verified that local and remote pencils align and applied a dummy mapping from the unified editor at phone width. |
+| 2026-12-04 | Added scheduled FortiGate previews with saved results and run history. | Verified the worker and browser workflow with dummy users, failure recovery, claim expiry, and the removal hold without an approval token. A temporary read-only schedule returned all four live pilot entries and was rolled back. All 79 tests passed on SQLite and PostgreSQL. |
 
 ## Workstation development
 

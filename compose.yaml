@@ -78,10 +78,12 @@ services:
     environment:
       <<: *application-environment
       TACO_DIRECTORY_KEY_FILE: /run/secrets/directory_key
+      TACO_FORTIGATE_KEY_FILE: /run/secrets/fortigate_key
     secrets:
       - django_key
       - database_password
       - directory_key
+      - fortigate_key
     networks:
       - database
       - directory-egress

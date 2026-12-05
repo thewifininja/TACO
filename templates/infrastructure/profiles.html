@@ -9,6 +9,7 @@
     {% if target.profile %}
     <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>
     <a class="button secondary" href="{% url 'fortigate_removal_threshold' target.pk %}">Removal thresholds</a>
+    <a class="button secondary" href="{% url 'fortigate_preview_schedule' target.pk %}">Scheduled previews</a>
     {% endif %}
   </div>
 </header>

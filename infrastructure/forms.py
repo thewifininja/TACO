@@ -229,3 +229,15 @@ class RemovalThresholdForm(forms.Form):
         min_value=0, max_value=100, label="Removal percentage limit (%)",
         help_text="TACO divides the number of proposed removals by the number of keys it manages that are currently present on this FortiGate profile.",
     )
+
+
+class PreviewScheduleForm(forms.Form):
+    profile_scope = forms.CharField(widget=forms.HiddenInput)
+    interval_minutes = forms.TypedChoiceField(
+        label="Preview frequency", required=False, coerce=int, empty_value=None,
+        choices=[
+            ("", "Off"), (15, "Every 15 minutes"), (60, "Every hour"),
+            (360, "Every 6 hours"), (720, "Every 12 hours"),
+            (1440, "Daily"), (10080, "Weekly"),
+        ],
+    )

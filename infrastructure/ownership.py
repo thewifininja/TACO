@@ -71,6 +71,9 @@ def proposals(target, policy, plan, credentials, inventory, operator):
             elif change.action != "Update":
                 yield replace(change, managed=True)
                 continue
+        if operator is None:
+            yield replace(change, managed=bool(existing), management_action=action)
+            continue
         data = {
             "operator": str(operator.pk), "target": str(target.pk), "origin": target.origin,
             "vdom": target.vdom, "profile": target.profile, "policy": policy.pk,
