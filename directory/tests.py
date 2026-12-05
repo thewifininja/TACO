@@ -130,7 +130,7 @@ class PilotWorkflowTests(TestCase):
             "username": self.operator.username,
             "password": "test-only passphrase",
         })
-        self.assertRedirects(response, reverse("directory"))
+        self.assertRedirects(response, reverse("dashboard"))
         self.assertRedirects(browser.post(reverse("logout")), reverse("login"))
         self.assertEqual(browser.get(reverse("directory")).status_code, 302)
 

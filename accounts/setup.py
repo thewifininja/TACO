@@ -49,6 +49,6 @@ def provision_administrator(request):
             state.save(update_fields=["completed"])
 
         login(request, account)
-        return redirect("directory")
+        return redirect("dashboard")
 
     return render(request, "registration/setup.html", {"form": form})

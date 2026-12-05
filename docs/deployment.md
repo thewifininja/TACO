@@ -38,6 +38,12 @@ Open **User Groups → Add group → Remote** and choose a named connection from
 For a complete offline rehearsal, choose **Add source → Sample directory**, sync the new named connection, and use it for a remote group. Map `wifi-eligible@example.test` to get two eligible members. The built-in sample remains available for earlier demos. Membership application updates TACO’s group only. Key issuance for remote users is still a separate milestone.
 
 
+## Dashboard
+
+TACO opens the **Dashboard** after sign-in. It shows each remote source’s latest sync status, last successful sync, and next scheduled sync. Administrators also see the latest FortiGate preview and next periodic drift check for each selected profile. Times use the browser’s local time.
+
+Use **Needs review** to open failed runs, pending membership mappings, and saved FortiGate previews with proposed changes or held removals. After a failed FortiGate preview, the last successful report remains available. Applying changes requires opening a fresh live FortiGate preview and approving the proposed action there.
+
 ## Generate and view Wi-Fi PSKs
 
 When adding a user, administrators can choose **No key yet**, **Generate a key**, or **Custom key**. The form shows the fields for the selected option. Either key option saves the user and key together. TACO opens the **Wi-Fi PSK** section of the user editor after saving. For an existing user, select **Edit** on their row and open **Wi-Fi PSK**. Choose **Generate PSK** with a minimum and maximum length between 8 and 63. Every selected character set contributes at least one character, and only selected sets are used. Set equal bounds for a fixed length. **Save manual PSK** accepts 8–63 printable ASCII characters or exactly 64 hexadecimal digits.

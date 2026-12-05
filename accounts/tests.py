@@ -20,7 +20,7 @@ class AdministratorSetupTests(TestCase):
         self.assertNotContains(response, "Setup token")
 
         response = self.local.post(reverse("setup"), self.credentials)
-        self.assertRedirects(response, reverse("directory"))
+        self.assertRedirects(response, reverse("dashboard"))
         operator = users.get()
         self.assertTrue(operator.is_staff and operator.is_superuser)
         self.assertTrue(operator.check_password(self.credentials["password1"]))
@@ -30,7 +30,7 @@ class AdministratorSetupTests(TestCase):
             "username": self.credentials["username"],
             "password": self.credentials["password1"],
         })
-        self.assertRedirects(response, reverse("directory"))
+        self.assertRedirects(response, reverse("dashboard"))
 
         operator.delete()
         self.credentials["username"] = "second-operator"
