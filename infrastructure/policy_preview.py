@@ -19,17 +19,20 @@ class PolicyChange:
     client_limit: str = ""
     override: bool = False
     create_group: bool = False
+    managed: bool = False
+    management_action: str = ""
+    management_approval: str = ""
 
 
 def policy_credentials(policy):
     fields = ["client_limit_mode", "max_key_clients"]
     if policy.local_group_id:
-        keys = LocalPsk.objects.filter(identity__groups=policy.local_group_id).only("identity_id", *fields)
+        keys = LocalPsk.objects.filter(identity__groups=policy.local_group_id).only("identity_id", "revision", "constraints_revision", *fields)
         return {key.identity_id: key for key in keys}
     keys = RemotePsk.objects.filter(
         connection_id=policy.remote_group.connection_id,
         external_id__in=policy.remote_group.members.values("identity__external_id"),
-    ).only("external_id", *fields)
+    ).only("external_id", "revision", "constraints_revision", *fields)
     return {key.external_id: key for key in keys}
 
 

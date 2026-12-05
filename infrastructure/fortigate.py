@@ -174,3 +174,37 @@ def create_group_with_keys(origin, vdom, token, ca_file, profile, group, vlan, k
             raise DiscoveryError("FortiGate did not confirm MPSK group creation.")
     except DiscoveryError as error:
         raise DiscoveryError(f"{error} Check live inventory before retrying.") from None
+
+
+@sensitive_variables("token")
+def update_key_client_limit(origin, vdom, token, ca_file, profile, group, entry, mode, maximum,
+                            *, skip_certificate_validation=False):
+    from base64 import b64encode
+    from re import fullmatch
+
+    if any(not fullmatch(r"[A-Za-z0-9_.-]{1,35}", name) for name in (profile, group, entry)):
+        raise DiscoveryError("The profile, group, or key name cannot be used in a targeted FortiOS script.")
+    if mode not in {"default", "unlimited", "specified"} or (
+        mode == "specified" and (type(maximum) is not int or not 1 <= maximum <= 65535)
+    ):
+        raise DiscoveryError("Invalid key client limit.")
+    commands = [
+        "config wireless-controller mpsk-profile", f'edit "{profile}"',
+        "config mpsk-group", f'edit "{group}"', "config mpsk-key", f'edit "{entry}"',
+        f"set concurrent-client-limit-type {mode}",
+    ]
+    if mode == "specified":
+        commands.append(f"set concurrent-clients {maximum}")
+    commands.extend(["next", "end", "next", "end", "next", "end", ""])
+    try:
+        payload = request_mpsk_json(
+            origin, vdom, token, ca_file, "/api/v2/monitor/system/config-script/upload",
+            data={"filename": "taco-client-limit.conf", "file_content": b64encode("\n".join(commands).encode()).decode()},
+            skip_certificate_validation=skip_certificate_validation,
+        )
+    except DiscoveryError as error:
+        if "HTTP 403" in str(error):
+            raise DiscoveryError("FortiGate denied configuration-script upload for this API account (HTTP 403).") from None
+        raise
+    if not isinstance(payload, dict) or payload.get("status") != "success":
+        raise DiscoveryError("FortiGate did not confirm the targeted limit update.")

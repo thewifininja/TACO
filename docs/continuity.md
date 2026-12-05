@@ -24,7 +24,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 
 ## Next milestone
 
-Persist confirmed FortiGate placements and use those records to apply one approved client-limit change to an existing pilot entry. Verify the target entry changes in read-back and that the next preview shows no change. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
+Verify one approved client-limit change against the existing pilot entries. All four placements have been recorded. The lab API account returned HTTP 403 for the targeted configuration-script upload, so the live update is pending. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
 
 ### Provisioning design to resume
 
@@ -100,6 +100,7 @@ Implement scoped approvals and change thresholds before enabling unattended Fort
 | 2026-12-04 | Completed FortiGate provisioning for both local pilot users. | Enabled group creation on the second local policy and added its key, and read back both local entries. Both local policy previews show No change for the observed VLAN and client limit. |
 | 2026-12-04 | Provisioned both remote pilot keys in a new MPSK group on the policy VLAN. | FortiOS confirmed both entries and their client limits. Repeating the preview showed two No change rows, replay was blocked, and both local groups matched the prior inventory. All 69 tests passed on SQLite and PostgreSQL. |
 | 2026-12-04 | Added remote per-key client-limit overrides. | Verified that overrides appear in the preview, invalidate earlier approval, and can differ per key in one FortiGate group. Existing remote keys inherit their policy unless configured otherwise. |
+| 2026-12-04 | Added FortiGate ownership records and scoped client-limit updates. | Recorded all four existing pilot entries. The live update was denied by the FortiGate configuration-script endpoint with HTTP 403. |
 
 ## Workstation development
 

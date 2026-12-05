@@ -104,6 +104,12 @@ From **Preview PSK sync**, select a local or remote deployment policy and choose
 
 When every row in a remote policy preview is an addition to the same new group, **Apply remote additions** creates that group with all approved keys in one request. TACO checks the policy, sync, key revisions, and live inventory again before applying. Afterward it reads back the group, VLAN, entries, and per-key client limits. Run the preview again to verify the result. Updates to existing groups and key removal are separate workflows.
 
+### Update a managed key’s client limit
+
+A successful TACO provision records the FortiGate target, profile, group, entry, VLAN, and associated key. To bring an existing pilot entry under management, verify its identity and location in the policy preview and select **Confirm ownership**. This records the placement in TACO.
+
+After changing a policy limit or per-key override, run **Preview whole policy**. Review the existing and proposed limits, then choose **Apply client limit** for the managed entry. TACO rechecks placement, policy, and live inventory before sending a FortiOS configuration script that sets only the client limit for that key. The FortiGate API account needs permission to run the configuration-script upload endpoint. TACO reports success only if inventory confirms the targeted limit and the other entries on the profile match their prior state.
+
 ### Check one local key for the FortiGate lab
 
 Use a lab SSID with an existing MPSK profile. In the deployment policy for your test user’s local group, set the test VLAN. Under **Advanced placement**, enter the capacity limits and allow proposed group creation with a prefix. Open **Preview PSK sync** and choose **Check FortiGate** on the row for an enabled local user with a stored key and a winning policy. The check reads live inventory and shows the proposed group, VLAN, and entry name. New entry names include a shortened local username and a suffix tied to the TACO user and FortiGate.

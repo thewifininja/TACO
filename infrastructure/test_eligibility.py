@@ -348,3 +348,49 @@ class SyncPreviewTests(TestCase):
                 self.assertCountEqual([key[2:] for key in create.call_args.args[-1]], [("specified", 2), ("default", None)])
                 self.assertContains(self.client.post(self.url, approval), "already applied")
                 create.assert_called_once()
+
+    def test_adopt_existing_key_and_approve_only_its_limit_change(self):
+        from unittest.mock import patch
+
+        from .models import FortiGateKeyPlacement
+
+        staff = LocalGroup.objects.create(name="Lab")
+        person = LocalIdentity.objects.create(username="pilot", display_name="Pilot")
+        person.groups.add(staff)
+        key = LocalPsk.objects.create(identity=person, ciphertext=b"ciphertext", key_fingerprint="fixture")
+        policy = self.policy("Lab", priority=1, vlan=210, local_group=staff)
+        entry = key_entry_name(self.target.pk, person.pk, person.username)
+        before = {"profiles": [{"name": "Campus", "groups": [{
+            "name": "Lab", "vlan": 210, "key_names": [entry, "neighbor"], "key_count": 2,
+            "key_client_limits": {name: {"mode": "default", "maximum": 256} for name in (entry, "neighbor")},
+        }]}]}
+        after = {"profiles": [{"name": "Campus", "groups": [{
+            "name": "Lab", "vlan": 210, "key_names": [entry, "neighbor"], "key_count": 2,
+            "key_client_limits": {
+                entry: {"mode": "specified", "maximum": 2},
+                "neighbor": {"mode": "default", "maximum": 256},
+            },
+        }]}]}
+        with (
+            patch("infrastructure.views.profile_request", return_value=before) as discover,
+            patch("infrastructure.views.fortigate_access") as access,
+            patch("infrastructure.views.update_key_client_limit") as update,
+        ):
+            access.return_value.__enter__.return_value = ("fixture", None)
+            proposal = self.client.post(self.url, {"policy": policy.pk})
+            self.assertContains(proposal, "Confirm ownership")
+            signed = proposal.context["policy_preview"][0].management_approval
+            self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), f"{self.url}?policy={policy.pk}")
+            self.assertEqual(FortiGateKeyPlacement.objects.get().local_key, key)
+            update.assert_not_called()
+            key.client_limit_mode = "specified"
+            key.max_key_clients = 2
+            key.save(update_fields=["client_limit_mode", "max_key_clients"])
+            proposal = self.client.post(self.url, {"policy": policy.pk})
+            self.assertContains(proposal, "Apply client limit")
+            signed = proposal.context["policy_preview"][0].management_approval
+            discover.side_effect = [before, after, after]
+            self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), f"{self.url}?policy={policy.pk}")
+            self.assertEqual(update.call_args.args[-4:], ("Lab", entry, "specified", 2))
+            self.assertContains(self.client.post(self.url, {"management_approval": signed}), "proposal changed")
+            update.assert_called_once()

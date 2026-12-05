@@ -24,9 +24,9 @@ from directory.models import DirectoryConnection, LocalIdentity
 from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
 
-from . import remote_apply
+from . import ownership, remote_apply
 from .eligibility import evaluate_policies
-from .fortigate import DiscoveryError, create_group_with_key, create_group_with_keys, create_profile, discover
+from .fortigate import DiscoveryError, create_group_with_key, create_group_with_keys, create_profile, discover, update_key_client_limit
 from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, policy_values
 from .models import DeploymentPolicy, FortiGate, FortiGateProfileCreation
 from .placement import plan_placement
@@ -345,6 +345,7 @@ def apply_group_addition(target_id, signed_plan, user):
             raise ProvisioningCheckError(
                 "FortiGate created the key, but the requested client limit could not be confirmed. Review the entry on FortiGate."
             )
+    ownership.record(target, credential, addition.group, addition.entry, addition.vlan, user)
     return addition
 
 
@@ -370,7 +371,48 @@ def apply_remote_group(target_id, signed_plan, operator):
             skip_certificate_validation=target.skip_certificate_validation,
         )
     remote_apply.verify_group(profile_request(target, include_key_names=True), target.profile, approved)
+    for external_id, credential in policy_credentials(policy).items():
+        if external_id in approved["entries"]:
+            ownership.record(target, credential, approved["group"], approved["entries"][external_id], approved["vlan"], operator, remote=True)
     return policy, approved["group"], len(keys)
+
+
+@transaction.atomic
+@sensitive_variables("token")
+def manage_existing_key(target_id, signed_plan, operator):
+    approved = ownership.unpack(signed_plan, target_id, operator)
+    target = get_object_or_404(FortiGate.objects.select_for_update(), pk=target_id)
+    policies = list(policies_for(target))
+    policy = next((item for item in policies if item.pk == approved["policy"]), None)
+    if policy is None:
+        raise ProvisioningCheckError("The deployment policy changed. Preview the policy again.")
+    if policy.remote_group_id:
+        DirectoryConnection.objects.select_for_update().get(pk=policy.remote_group.connection_id)
+    else:
+        local_key = get_object_or_404(LocalPsk.objects.only("identity_id"), pk=approved["key"])
+        LocalIdentity.objects.select_for_update().get(pk=local_key.identity_id)
+    inventory = profile_request(target, include_key_names=True)
+    credentials = policy_credentials(policy)
+    plan = preview_policy(target, policy, evaluate_policies(policies), credentials, inventory)
+    proposal = next((
+        row for row in ownership.proposals(target, policy, plan, credentials, inventory, operator)
+        if row.management_approval and ownership.unpack(row.management_approval, target_id, operator) == approved
+    ), None)
+    if proposal is None:
+        raise ProvisioningCheckError("The ownership or limit proposal changed. Preview the policy again.")
+    credential = credentials[proposal.person.external_id if approved["remote"] else proposal.person.local_id]
+    placement = ownership.record(
+        target, credential, approved["group"], approved["entry"], approved["vlan"], operator, remote=approved["remote"],
+    )
+    if approved["kind"] == "update":
+        with fortigate_access(target) as (token, ca_path):
+            update_key_client_limit(
+                target.origin, target.vdom, token, ca_path, target.profile, placement.group, placement.entry,
+                approved["mode"], approved["maximum"], skip_certificate_validation=target.skip_certificate_validation,
+            )
+        ownership.verify_limit_change(target, inventory, profile_request(target, include_key_names=True), approved)
+        placement.save(update_fields=["verified_at"])
+    return policy, approved["kind"]
 
 
 @login_required
@@ -389,7 +431,16 @@ def sync_preview(request, pk):
     policy_preview = selected_policy = None
     policy_counts = []
     remote_approval = None
-    if request.method == "POST" and "remote_approval" in request.POST:
+    if request.method == "POST" and "management_approval" in request.POST:
+        try:
+            policy, action = manage_existing_key(pk, request.POST["management_approval"], request.user)
+        except (DiscoveryError, ProvisioningCheckError) as exc:
+            error = str(exc)
+        else:
+            message = "Client limit updated and verified." if action == "update" else "FortiGate key ownership recorded."
+            messages.success(request, message)
+            return redirect(f"{reverse('fortigate_sync_preview', args=[pk])}?policy={policy.pk}")
+    elif request.method == "POST" and "remote_approval" in request.POST:
         try:
             policy, group, count = apply_remote_group(pk, request.POST["remote_approval"], request.user)
         except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
@@ -414,7 +465,10 @@ def sync_preview(request, pk):
             credentials = policy_credentials(selected_policy)
             try:
                 inventory = profile_request(target, include_key_names=True)
-                policy_preview = preview_policy(target, selected_policy, rows, credentials, inventory)
+                policy_preview = list(ownership.proposals(
+                    target, selected_policy, preview_policy(target, selected_policy, rows, credentials, inventory),
+                    credentials, inventory, request.user,
+                ))
                 if selected_policy.remote_group_id:
                     approval_data = remote_apply.approval_data(target, selected_policy, policy_preview, request.user)
                     if approval_data:

@@ -84,3 +84,39 @@ class DeploymentPolicy(models.Model):
         if self.local_group_id:
             return f"Local · {self.local_group.name}"
         return f"Remote · {self.remote_group.connection.name} · {self.remote_group.name}"
+
+
+class FortiGateKeyPlacement(models.Model):
+    target = models.ForeignKey(FortiGate, on_delete=models.PROTECT)
+    origin = models.URLField(max_length=255)
+    vdom = models.CharField(max_length=35)
+    profile = models.CharField(max_length=100)
+    group = models.CharField(max_length=35)
+    entry = models.CharField(max_length=35)
+    vlan = models.PositiveIntegerField()
+    local_key = models.ForeignKey("credentials.LocalPsk", null=True, on_delete=models.PROTECT)
+    remote_key = models.ForeignKey("credentials.RemotePsk", null=True, on_delete=models.PROTECT)
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    verified_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(local_key__isnull=False, remote_key__isnull=True)
+                           | models.Q(local_key__isnull=True, remote_key__isnull=False)),
+                name="placement_exactly_one_key",
+            ),
+            models.UniqueConstraint(
+                fields=["target", "origin", "vdom", "profile", "group", "entry"],
+                name="unique_fortigate_key_location",
+            ),
+            models.UniqueConstraint(
+                fields=["target", "origin", "vdom", "profile", "local_key"],
+                condition=models.Q(local_key__isnull=False), name="unique_local_key_placement_per_profile",
+            ),
+            models.UniqueConstraint(
+                fields=["target", "origin", "vdom", "profile", "remote_key"],
+                condition=models.Q(remote_key__isnull=False), name="unique_remote_key_placement_per_profile",
+            ),
+        ]

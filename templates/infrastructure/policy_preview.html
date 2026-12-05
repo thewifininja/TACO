@@ -20,7 +20,7 @@
   </dl>
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Proposed changes">
     <table>
-      <thead><tr><th scope="col">User</th><th scope="col">Action</th><th scope="col">MPSK group / entry</th><th scope="col">Client limit</th><th scope="col">Reason</th></tr></thead>
+      <thead><tr><th scope="col">User</th><th scope="col">Action</th><th scope="col">MPSK group / entry</th><th scope="col">Client limit</th><th scope="col">Reason</th><th scope="col">Management</th></tr></thead>
       <tbody>
         {% for change in policy_preview %}
         <tr>
@@ -35,9 +35,19 @@
             {% if change.override %}<div class="muted">Key override</div>{% endif %}
           </td>
           <td>{{ change.reason }}</td>
+          <td>
+            {% if change.management_approval %}
+            <form method="post">
+              {% csrf_token %}
+              <button class="button secondary row-action" name="management_approval" value="{{ change.management_approval }}">
+                {% if change.management_action == "adopt" %}Confirm ownership{% else %}Apply client limit{% endif %}
+              </button>
+            </form>
+            {% elif change.managed %}Managed{% else %}—{% endif %}
+          </td>
         </tr>
         {% empty %}
-        <tr><td colspan="5">No users match this policy.</td></tr>
+        <tr><td colspan="6">No users match this policy.</td></tr>
         {% endfor %}
       </tbody>
     </table>

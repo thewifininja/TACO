@@ -63,6 +63,24 @@ class FortiGateDiscoveryTests(SimpleTestCase):
                 self.assertEqual(key["concurrent-client-limit-type"], mode)
                 self.assertEqual(key.get("concurrent-clients"), maximum)
 
+    def test_targeted_client_limit_script_contains_no_passphrase_or_other_entry(self):
+        from base64 import b64decode
+
+        from .fortigate import update_key_client_limit
+
+        with patch("infrastructure.fortigate.request_mpsk_json", return_value={"status": "success"}) as request:
+            update_key_client_limit("https://gate.example.test", "root", "token", None, "Campus", "Lab", "test-key", "specified", 2)
+            with self.assertRaisesMessage(DiscoveryError, "cannot be used"):
+                update_key_client_limit(
+                    "https://gate.example.test", "root", "token", None, "Campus", "Lab", 'key"\nend', "specified", 2,
+                )
+        request.assert_called_once()
+        path = request.call_args.args[-1]
+        self.assertEqual(path, "/api/v2/monitor/system/config-script/upload")
+        commands = b64decode(request.call_args.kwargs["data"]["file_content"]).decode()
+        self.assertIn('edit "test-key"\nset concurrent-client-limit-type specified\nset concurrent-clients 2', commands)
+        self.assertNotIn("passphrase", commands)
+
     def test_key_check_inventory_exposes_only_key_names(self):
         payload = {"status": "success", "results": [{
             "name": "Campus", "mpsk-group": [{
