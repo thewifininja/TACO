@@ -114,6 +114,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-04 | Clarified removal threshold settings with examples. | The settings page explains what counts as a managed key, when either limit triggers batch approval, and how exact limits and zero are handled. |
 | 2026-12-04 | Added an Unlimited option for profile removal thresholds. | Verified that it overrides both limits, invalidates a held approval, and preserves the entered values. All 75 tests passed on SQLite and PostgreSQL, and the development database migration applied. |
 | 2026-12-04 | Polished responsive navigation, tables, and editor actions before scheduling work. | Audited 22 screens in Chromium from 320 to 1,440 pixels and 21 screens in Firefox and WebKit at phone, tablet, and desktop widths. Exercised phone-width filters, bulk selection, source details, key editing, and FortiGate preview with dummy data. All 75 tests passed on SQLite and PostgreSQL. |
+| 2026-12-04 | Put the Wi-Fi key reveal toggle in the Local Users editor. | Verified in Chrome at phone width that revealing and hiding a dummy key preserves unsaved form edits. The editor uses the same administrator-only, audited endpoint as the users table. |
 
 ## Workstation development
 

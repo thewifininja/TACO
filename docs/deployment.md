@@ -44,7 +44,7 @@ When adding a user, administrators can choose **No key yet**, **Generate a key**
 
 **Common words** is another generation style. It draws independently from TACO’s reviewed neutral-word list. Choose 3–8 words and a dash, dot, underscore, or space as the separator. The default is 7 words with dashes. The word length and count keep the passphrase within the WPA2 limit.
 
-In **Local users**, use the visibility toggle beside the masked PSK to reveal or mask it in place. Open **Edit → Wi-Fi PSK** for replacement and key activity. To replace a key, use one of the visible forms under **Change PSK** and confirm the replacement. Replacing a key in TACO leaves the controller unchanged until you provision the replacement. Key changes and reveals require an administrator and appear in **Key activity** with the operator, time, and action.
+In **Local users** or **Edit → Wi-Fi PSK**, use the eye beside the masked key to reveal or hide it in place. To replace a key, open **Replace Wi-Fi key** and confirm the replacement. Replacing a key in TACO leaves the controller unchanged until you provision the replacement. Key changes and reveals require an administrator and appear in **Key activity** with the operator, time, and action.
 
 TACO stores the passphrase encrypted. The web container reads its encryption key from `secrets/psk_key`. On upgrade from a release that predates PSKs, run `./scripts/init-secrets.sh` before starting Compose. Back up the PSK key separately from the database backup. If it is lost, restore the original key before starting the stack or trying to generate more credentials. A replacement cannot decrypt existing PSKs.
 

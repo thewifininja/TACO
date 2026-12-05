@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}{{ title }} · TACO{% endblock %}
 {% block content %}
 <header class="page-heading">
@@ -47,5 +48,6 @@
 </form>
 {% if show_psk_editor %}
 {% include "credentials/local_psk.html" %}
+{% if credential and psk_enabled and not plaintext %}<script src="{% static 'inline-psk.js' %}" defer></script>{% endif %}
 {% endif %}
 {% endblock %}
