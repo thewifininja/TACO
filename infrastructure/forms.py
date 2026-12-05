@@ -217,6 +217,10 @@ def parse_groups(entries):
 
 class RemovalThresholdForm(forms.Form):
     profile_scope = forms.CharField(widget=forms.HiddenInput)
+    unlimited = forms.BooleanField(
+        required=False, label="Unlimited",
+        help_text="Turn off the count and percentage limits for this profile. Your limits are saved for when you turn Unlimited off.",
+    )
     max_removals = forms.IntegerField(
         min_value=0, max_value=1_000_000, label="Removal count limit",
         help_text="With a limit of 5, a plan to remove 6 or more keys requires batch approval.",

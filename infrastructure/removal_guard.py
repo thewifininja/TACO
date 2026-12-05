@@ -37,7 +37,7 @@ def review(target, policies, eligibility, inventory, operator):
     entries = [ownership.unpack(change.management_approval, target.pk, operator) for change in changes]
     entries.sort(key=lambda entry: entry["placement"])
     bounds = thresholds(target)
-    if not entries:
+    if not entries or bounds.unlimited:
         return Review(changes, entries, 0, bounds.max_removals, bounds.max_percent, False)
     live = {
         (group["name"], entry, group["vlan"])

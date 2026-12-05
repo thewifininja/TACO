@@ -126,6 +126,8 @@ In **Infrastructure**, open the FortiGate’s **MPSK profile** using its edit bu
 
 Review the list and choose **Approve and apply all listed removals**. The approval is tied to the operator, exact plan, thresholds, and live inventory. It expires after ten minutes. If any of those inputs change, open a fresh preview before approving. TACO checks the resulting inventory and audits each verified removal. If FortiGate returns an ambiguous result, inspect live inventory before issuing a new approval.
 
+Choose **Unlimited** to turn off both thresholds for the selected profile. The count and percentage values are saved for when you turn Unlimited off. Removals then use the normal per-key approval flow.
+
 ### Check one local key for the FortiGate lab
 
 Use a lab SSID with an existing MPSK profile. In the deployment policy for your test user’s local group, set the test VLAN. Under **Advanced placement**, enter the capacity limits and allow proposed group creation with a prefix. Open **Preview PSK sync → Matched users** and choose **Check FortiGate** on the row for an enabled local user with a stored key and a winning policy. The check reads live inventory and shows the proposed group, VLAN, and entry name. New entry names include a shortened local username and a suffix tied to the TACO user and FortiGate.

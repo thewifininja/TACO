@@ -154,6 +154,7 @@ class FortiGateRemovalThreshold(models.Model):
     origin = models.URLField(max_length=255)
     vdom = models.CharField(max_length=35)
     profile = models.CharField(max_length=100)
+    unlimited = models.BooleanField(default=False)
     max_removals = models.PositiveIntegerField(default=5)
     max_percent = models.PositiveSmallIntegerField(default=25, validators=[MaxValueValidator(100)])
 

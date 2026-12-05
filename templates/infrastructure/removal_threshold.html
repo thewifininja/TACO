@@ -7,10 +7,15 @@
 <form method="post" class="card editor stack">
   {% csrf_token %}
   {{ form.profile_scope }}{{ form.profile_scope.errors }}{{ form.non_field_errors }}
-  <p>TACO counts proposed removals across all deployment policies on this profile. If the total exceeds either limit, TACO holds the entire plan until an administrator reviews and approves it in the sync preview.</p>
+  <p>TACO counts proposed removals across all deployment policies on this profile. With limits enabled, exceeding either one holds the entire plan for batch approval in the sync preview.</p>
   {% for field in form.visible_fields %}
     <div>
-      {{ field.label_tag }}{{ field }}{{ field.errors }}
+      {% if field.name == "unlimited" %}
+        <label class="check">{{ field }} {{ field.label }}</label>
+      {% else %}
+        {{ field.label_tag }}{{ field }}
+      {% endif %}
+      {{ field.errors }}
       <p id="{{ field.auto_id }}_helptext" class="muted">{{ field.help_text }}</p>
     </div>
   {% endfor %}

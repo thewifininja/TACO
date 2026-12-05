@@ -442,7 +442,7 @@ def removal_threshold(request, pk):
     profile_scope = [str(target.pk), target.origin, target.vdom, target.profile]
     form = RemovalThresholdForm(request.POST if request.method == "POST" else None, initial={
         "profile_scope": signing.dumps(profile_scope, salt="removal-threshold-scope"),
-        "max_removals": bounds.max_removals, "max_percent": bounds.max_percent,
+        "unlimited": bounds.unlimited, "max_removals": bounds.max_removals, "max_percent": bounds.max_percent,
     })
     if form.is_valid():
         try:
@@ -452,7 +452,7 @@ def removal_threshold(request, pk):
         if submitted_scope != profile_scope:
             form.add_error(None, "The selected profile changed. Reopen its removal thresholds.")
         else:
-            settings = {name: form.cleaned_data[name] for name in ("max_removals", "max_percent")}
+            settings = {name: form.cleaned_data[name] for name in ("unlimited", "max_removals", "max_percent")}
             FortiGateRemovalThreshold.objects.update_or_create(**ownership.scope(target), defaults=settings)
             messages.success(request, "Removal thresholds saved.")
             return redirect("fortigate_profile", pk=pk)

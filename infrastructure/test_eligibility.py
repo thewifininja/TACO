@@ -597,6 +597,21 @@ class SyncPreviewTests(TestCase):
             self.assertNotContains(response, "Remove key</button>")
             self.assertContains(self.client.post(self.url, {"management_approval": ordinary}), "exceed a profile threshold")
             individual.assert_not_called()
+
+            limits = {"profile_scope": settings.initial["profile_scope"], "max_removals": 0, "max_percent": 0}
+            self.assertRedirects(self.client.post(settings_url, {**limits, "unlimited": "on"}), profile_url)
+            unlimited = self.client.get(settings_url).context["form"].initial
+            self.assertTrue(unlimited["unlimited"])
+            self.assertEqual((unlimited["max_removals"], unlimited["max_percent"]), (0, 0))
+            response = self.client.get(self.url)
+            self.assertIsNone(response.context["large_removal_approval"])
+            self.assertTrue(all(change.management_approval for change in response.context["policy_preview"]))
+            self.assertContains(self.client.post(self.url, {"large_removal_approval": held}), "changed or expired")
+            batch.assert_not_called()
+            self.assertRedirects(self.client.post(settings_url, limits), profile_url)
+            self.assertTrue(self.client.get(self.url).context["large_removal_approval"])
+
+            threshold.refresh_from_db()
             threshold.max_removals, threshold.max_percent = 2, 99
             threshold.save()
             response = self.client.post(self.url, {"large_removal_approval": held})
