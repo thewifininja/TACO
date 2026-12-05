@@ -115,3 +115,58 @@ class LocalUserTests(TestCase):
         self.assertEqual(group.connection, staff)
         self.assertContains(self.client.get(reverse("user_groups")), "Mapping not configured")
         self.assertNotContains(self.client.get(reverse("local_user_new")), "Staff")
+
+    def test_filter_local_users_for_bulk_selection(self):
+        group = LocalGroup.objects.create(name="Pilot")
+        member = self.create_user("member", group)
+        member.email = "Test.Person@example.test"
+        member.save(update_fields=["email"])
+        self.create_user("outsider")
+        response = self.client.get(reverse("local_users"), {
+            "search": "test.person", "group": group.pk, "status": "enabled",
+        })
+        self.assertEqual(response.context["identities"], [member])
+        self.assertContains(response, "Select Member (member)")
+        self.assertNotContains(response, "Select Outsider")
+        self.assertNotContains(response, "Filter by Wi-Fi PSK")
+        response = self.client.get(reverse("local_users"), {"search": "Pilot", "email": "present"})
+        self.assertEqual(response.context["identities"], [member])
+        self.assertContains(response, 'aria-label="Filter users (active)"')
+        response = self.client.get(reverse("local_users"), {"group": "none", "status": "disabled"})
+        self.assertContains(response, "No users match these filters.")
+
+    def test_bulk_status_and_membership_only_change_reviewed_users(self):
+        bulk = reverse("local_user_bulk_edit")
+        group = LocalGroup.objects.create(name="Pilot")
+        member = self.create_user("member", group)
+        other = self.create_user("other")
+        outsider = self.create_user("outsider")
+        response = self.client.post(bulk, {"action": "review", "selected_ids": f"{member.pk},{other.pk}"})
+        self.assertContains(response, "2 selected")
+        self.assertNotContains(response, outsider.username)
+        self.assertNotContains(response, "Generate Wi-Fi keys")
+        token = response.context["selection"]
+        self.assertRedirects(self.client.post(bulk, {"action": "disable", "selection": token}), reverse("local_users"))
+        self.assertEqual(list(LocalIdentity.objects.filter(enabled=True)), [outsider])
+        for action, expected in [("add_groups", [member.pk, other.pk]), ("remove_groups", [])]:
+            response = self.client.post(bulk, {"action": action, "selection": token, "groups": [group.pk]})
+            self.assertRedirects(response, reverse("local_users"))
+            self.assertCountEqual(group.identities.values_list("pk", flat=True), expected)
+        self.assertEqual(self.client.post(bulk, {"action": "generate", "selection": token}).status_code, 403)
+        self.assertRedirects(
+            self.client.post(bulk, {"action": "enable", "selection": token + "x"}), reverse("local_users"),
+        )
+        self.assertEqual(list(LocalIdentity.objects.filter(enabled=True)), [outsider])
+
+    def test_user_group_filters_keep_local_and_remote_membership_types_distinct(self):
+        source = DirectoryConnection.objects.create(
+            name="Staff directory", customer_id="Cstaff", subject="delegate@example.test",
+        )
+        LocalGroup.objects.create(name="Guests")
+        remote = RemoteUserGroup.objects.create(name="Guests", connection=source)
+        response = self.client.get(reverse("user_groups"), {"search": "Guests", "membership": "unmapped"})
+        self.assertEqual(response.context["local_groups"], [])
+        self.assertEqual(response.context["remote_groups"], [remote])
+        response = self.client.get(reverse("user_groups"), {"name": "Guests", "kind": "local"})
+        self.assertEqual(len(response.context["local_groups"]), 1)
+        self.assertEqual(response.context["remote_groups"], [])

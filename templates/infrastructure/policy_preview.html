@@ -1,0 +1,45 @@
+<section class="card table-card operator-list-card stacked-card" aria-label="Deployment policy plan">
+  <div class="section-heading operator-list-toolbar">
+    <div>
+      <h2>{{ selected_policy.name }}</h2>
+      <p class="muted">{{ selected_policy.group_label }}</p>
+      <p class="muted">VLAN {{ selected_policy.vlan }} · {{ policy_preview|length }} matched user{{ policy_preview|length|pluralize }}</p>
+    </div>
+    {% if remote_approval %}
+    <form method="post">
+      {% csrf_token %}
+      <button class="button primary" name="remote_approval" value="{{ remote_approval }}">Apply remote additions</button>
+    </form>
+    {% endif %}
+    <a class="button secondary" href="{% url 'fortigate_sync_preview' target.pk %}">Back to matched users</a>
+  </div>
+  <dl class="policy-plan-counts">
+    {% for action, count in policy_counts %}
+    <div><dt>{{ action }}</dt><dd>{{ count }}</dd></div>
+    {% endfor %}
+  </dl>
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Proposed changes">
+    <table>
+      <thead><tr><th scope="col">User</th><th scope="col">Action</th><th scope="col">MPSK group / entry</th><th scope="col">Client limit</th><th scope="col">Reason</th></tr></thead>
+      <tbody>
+        {% for change in policy_preview %}
+        <tr>
+          <td><strong>{{ change.person.name }}</strong><div class="muted">{{ change.person.identifier }}</div></td>
+          <td><span class="status {% if change.action == 'Add' %}succeeded{% else %}neutral{% endif %}">{{ change.action }}</span></td>
+          <td>
+            {{ change.group|default:"—" }}
+            {% if change.entry %}<div class="muted">{{ change.entry }}</div>{% endif %}
+          </td>
+          <td>
+            {{ change.client_limit|default:"—" }}
+            {% if change.override %}<div class="muted">Key override</div>{% endif %}
+          </td>
+          <td>{{ change.reason }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5">No users match this policy.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

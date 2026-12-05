@@ -1,25 +1,37 @@
 from collections import Counter
+from contextlib import contextmanager
+from dataclasses import asdict
 from tempfile import NamedTemporaryFile
 
 from django.contrib import messages
+from django.core import signing
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_safe
 
+from credentials import psk
+from credentials.models import KeyClientLimit, LocalPsk
+from directory.models import DirectoryConnection, LocalIdentity
+from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
 
+from . import remote_apply
 from .eligibility import evaluate_policies
-from .fortigate import DiscoveryError, create_profile, discover
+from .fortigate import DiscoveryError, create_group_with_key, create_group_with_keys, create_profile, discover
 from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, policy_values
 from .models import DeploymentPolicy, FortiGate, FortiGateProfileCreation
 from .placement import plan_placement
+from .policy_preview import policy_credentials, preview_policy
+from .provisioning import ProvisioningCheckError, plan_key_addition
 from .target_forms import FortiGateForm, NewProfileForm
 from .token import decrypt_token, encrypt_token
 
@@ -35,9 +47,23 @@ def require_infrastructure_admin(request):
 @require_safe
 def infrastructure(request):
     require_infrastructure_admin(request)
-    return render(request, "infrastructure/targets.html", {
-        "targets": FortiGate.objects.defer("encrypted_token", "ca_pem", "inventory"),
-    })
+    filters = OperatorListFilter(request.GET, placeholder="Search FortiGates", columns=[
+        ("name", "Filter by name", None),
+        ("origin", "Filter by management address", None),
+        ("vdom", "Filter by VDOM", None),
+        ("profile", "Filter by MPSK profile", None),
+    ])
+    context = filters.table_context()
+    targets = FortiGate.objects.defer("encrypted_token", "ca_pem", "inventory")
+    values = filters.cleaned_data
+    if search := values.get("search"):
+        targets = targets.filter(
+            Q(name__icontains=search) | Q(origin__icontains=search) | Q(vdom__icontains=search) | Q(profile__icontains=search),
+        )
+    for field in ("name", "origin", "vdom", "profile"):
+        if value := values.get(field):
+            targets = targets.filter(**{f"{field}__icontains": value})
+    return render(request, "infrastructure/targets.html", {**context, "targets": list(targets)})
 
 
 @login_required
@@ -70,18 +96,26 @@ def target_connection(request, pk=None):
     return render(request, "infrastructure/connection.html", {"form": form, "target": instance})
 
 
+@contextmanager
 @sensitive_variables("token")
-def profile_request(target, name=None):
+def fortigate_access(target):
     token = decrypt_token(target)
     with NamedTemporaryFile(mode="w", encoding="ascii") as ca:
         if target.ca_pem:
             ca.write(target.ca_pem)
             ca.flush()
-        ca_path = ca.name if target.ca_pem else None
+        yield token, ca.name if target.ca_pem else None
+
+
+@sensitive_variables("token")
+def profile_request(target, name=None, *, include_key_names=False):
+    with fortigate_access(target) as (token, ca_path):
         options = {"skip_certificate_validation": target.skip_certificate_validation}
         if name is not None:
             create_profile(target.origin, target.vdom, token, name, ca_path, **options)
             return None
+        if include_key_names:
+            options["include_key_names"] = True
         return discover(target.origin, target.vdom, token, ca_path, **options)
 
 
@@ -250,9 +284,98 @@ def deployment_policy(request, pk, policy_pk=None):
     })
 
 
+PROVISIONING_APPROVAL_SALT = "infrastructure.fortigate.group-with-local-key"
+
+
+def approval_plan(target, row, addition, credential, user):
+    return {
+        "target": str(target.pk), "origin": target.origin, "vdom": target.vdom, "profile": target.profile,
+        "identity": row.person.local_id, "policy": row.winner.pk,
+        "policy_revision": row.winner.updated_at.isoformat(),
+        "credential_revision": credential.revision, "constraints_revision": credential.constraints_revision,
+        "operator": str(user.pk), "addition": asdict(addition),
+    }
+
+
+@transaction.atomic
+@sensitive_variables("passphrase", "token")
+def apply_group_addition(target_id, signed_plan, user):
+    try:
+        approved = signing.loads(signed_plan, salt=PROVISIONING_APPROVAL_SALT, max_age=600)
+    except signing.BadSignature:
+        raise ProvisioningCheckError("This proposal expired or is invalid. Check FortiGate again.") from None
+    if approved["operator"] != str(user.pk) or approved["target"] != str(target_id):
+        raise ProvisioningCheckError("This proposal belongs to another operator or target.")
+    target = get_object_or_404(FortiGate.objects.select_for_update(), pk=target_id)
+    identity = LocalIdentity.objects.select_for_update().filter(pk=approved["identity"], enabled=True).first()
+    row = next((
+        row for row in evaluate_policies(policies_for(target))
+        if row.person.local_id == approved["identity"] and row.status == "Local PSK available"
+    ), None)
+    if identity is None or row is None:
+        raise ProvisioningCheckError("The user or winning policy changed. Check FortiGate again.")
+    credential = LocalPsk.objects.defer("ciphertext").filter(identity=identity).first()
+    if credential is None:
+        raise ProvisioningCheckError("The local key changed. Check FortiGate again.")
+    inventory = profile_request(target, include_key_names=True)
+    addition = plan_key_addition(target, row.winner, row.person, inventory, credential=credential)
+    if not addition.create_group or approved != approval_plan(target, row, addition, credential, user):
+        raise ProvisioningCheckError("The proposed addition changed. Check FortiGate again.")
+    passphrase = psk.reveal(identity.pk, user)
+    with fortigate_access(target) as (token, ca_path):
+        create_group_with_key(
+            target.origin, target.vdom, token, ca_path, target.profile, addition, passphrase,
+            skip_certificate_validation=target.skip_certificate_validation,
+        )
+    confirmed = profile_request(target, include_key_names=True)
+    matching = [
+        group for profile in confirmed["profiles"] if profile["name"] == target.profile
+        for group in (profile["groups"] or [])
+        if group["name"] == addition.group and group["vlan"] == addition.vlan
+        and addition.entry in (group.get("key_names") or [])
+    ]
+    if len(matching) != 1:
+        raise ProvisioningCheckError("FortiGate accepted the change, but the group and key could not be confirmed. Check inventory before retrying.")
+    if addition.client_limit_mode != KeyClientLimit.DEFAULT:
+        actual = matching[0].get("key_client_limits", {}).get(addition.entry, {})
+        if actual.get("mode") != addition.client_limit_mode or (
+            addition.client_limit_mode == KeyClientLimit.SPECIFIED
+            and actual.get("maximum") != addition.max_key_clients
+        ):
+            raise ProvisioningCheckError(
+                "FortiGate created the key, but the requested client limit could not be confirmed. Review the entry on FortiGate."
+            )
+    return addition
+
+
+@transaction.atomic
+@sensitive_variables("keys", "token")
+def apply_remote_group(target_id, signed_plan, operator):
+    approved = remote_apply.unpack(signed_plan, target_id, operator)
+    target = get_object_or_404(FortiGate.objects.select_for_update(), pk=target_id)
+    connection = get_object_or_404(DirectoryConnection.objects.select_for_update(), pk=approved["connection"])
+    policies = list(policies_for(target))
+    policy = next((item for item in policies if item.pk == approved["policy"] and item.remote_group_id
+                   and item.remote_group.connection_id == connection.pk), None)
+    if policy is None:
+        raise ProvisioningCheckError("The remote deployment policy changed. Preview the policy again.")
+    inventory = profile_request(target, include_key_names=True)
+    plan = preview_policy(target, policy, evaluate_policies(policies), policy_credentials(policy), inventory)
+    if remote_apply.approval_data(target, policy, plan, operator) != approved:
+        raise ProvisioningCheckError("The remote proposal changed or was already applied. Preview the policy again.")
+    keys = remote_apply.key_payload(connection, approved)
+    with fortigate_access(target) as (token, ca_path):
+        create_group_with_keys(
+            target.origin, target.vdom, token, ca_path, target.profile, approved["group"], approved["vlan"], keys,
+            skip_certificate_validation=target.skip_certificate_validation,
+        )
+    remote_apply.verify_group(profile_request(target, include_key_names=True), target.profile, approved)
+    return policy, approved["group"], len(keys)
+
+
 @login_required
 @never_cache
-@require_safe
+@require_http_methods(["GET", "HEAD", "POST"])
 def sync_preview(request, pk):
     require_infrastructure_admin(request)
     target = get_object_or_404(FortiGate.objects.defer("encrypted_token", "ca_pem"), pk=pk)
@@ -260,9 +383,78 @@ def sync_preview(request, pk):
         messages.info(request, "Scan and select a profile before previewing PSK sync.")
         return redirect("fortigate_profile", pk=pk)
 
-    rows = evaluate_policies(policies_for(target))
+    policies = list(policies_for(target))
+    rows = evaluate_policies(policies)
+    addition = checked_user = error = approval = None
+    policy_preview = selected_policy = None
+    policy_counts = []
+    remote_approval = None
+    if request.method == "POST" and "remote_approval" in request.POST:
+        try:
+            policy, group, count = apply_remote_group(pk, request.POST["remote_approval"], request.user)
+        except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
+            error = str(exc)
+        else:
+            messages.success(request, f"Created {group} and verified {count} remote keys on FortiGate.")
+            return redirect(f"{reverse('fortigate_sync_preview', args=[pk])}?policy={policy.pk}")
+    elif request.method == "POST" and "approval" in request.POST:
+        try:
+            applied = apply_group_addition(pk, request.POST["approval"], request.user)
+        except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
+            error = str(exc)
+        else:
+            messages.success(request, f"Created {applied.group} and confirmed key entry {applied.entry} on FortiGate.")
+            return redirect("fortigate_sync_preview", pk=pk)
+    elif request.method == "POST" and ("policy" in request.POST or "local_policy" in request.POST):
+        policy_id = request.POST.get("policy", request.POST.get("local_policy"))
+        selected_policy = next((policy for policy in policies if str(policy.pk) == policy_id), None)
+        if selected_policy is None:
+            error = "Choose a deployment policy for this profile."
+        else:
+            credentials = policy_credentials(selected_policy)
+            try:
+                inventory = profile_request(target, include_key_names=True)
+                policy_preview = preview_policy(target, selected_policy, rows, credentials, inventory)
+                if selected_policy.remote_group_id:
+                    approval_data = remote_apply.approval_data(target, selected_policy, policy_preview, request.user)
+                    if approval_data:
+                        remote_approval = signing.dumps(approval_data, salt=remote_apply.SALT)
+                totals = Counter(change.action for change in policy_preview)
+                policy_counts = [(action, totals[action]) for action in ("Add", "Update", "No change", "Blocked")]
+            except (DiscoveryError, ProvisioningCheckError) as exc:
+                error = str(exc)
+    elif request.method == "POST":
+        identity = request.POST.get("identity")
+        checked_user = next((
+            row for row in rows
+            if row.person.local_id is not None and str(row.person.local_id) == identity
+            and row.status == "Local PSK available"
+        ), None)
+        if checked_user is None:
+            error = "Select an enabled local user with a stored key and a winning deployment policy."
+        else:
+            try:
+                inventory = profile_request(target, include_key_names=True)
+                credential = LocalPsk.objects.defer("ciphertext").filter(identity_id=checked_user.person.local_id).first()
+                if credential is None:
+                    raise ProvisioningCheckError("The local key changed. Check FortiGate again.")
+                addition = plan_key_addition(
+                    target, checked_user.winner, checked_user.person, inventory, credential=credential,
+                )
+                if addition.create_group:
+                    approval = signing.dumps(
+                        approval_plan(target, checked_user, addition, credential, request.user),
+                        salt=PROVISIONING_APPROVAL_SALT,
+                    )
+            except (DiscoveryError, ProvisioningCheckError) as exc:
+                error = str(exc)
+    if selected_policy is None and request.method == "GET":
+        selected_policy = next((item for item in policies if str(item.pk) == request.GET.get("policy")), None)
     counts = Counter(row.status for row in rows)
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
     return render(request, "infrastructure/sync_preview.html", {
         "target": target, "page": page, "counts": sorted(counts.items()),
+        "addition": addition, "checked_user": checked_user, "error": error, "approval": approval,
+        "policies": policies, "selected_policy": selected_policy,
+        "policy_preview": policy_preview, "policy_counts": policy_counts, "remote_approval": remote_approval,
     })

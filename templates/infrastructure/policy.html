@@ -7,25 +7,63 @@
     <p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p>
   </div>
 </header>
-<form method="post" class="card editor stack">
+<form method="post" class="card editor stack policy-editor" novalidate>
   {% csrf_token %}
   {{ form.non_field_errors }}
   {{ form.target_context }}{{ form.target_context.errors }}
-  {% for title, fields in form.sections %}
-  <fieldset class="placement-section">
-    <legend>{{ title }}</legend>
-    {% for field in fields %}
-      {% if field.name == "allow_create" %}
-      <div><label class="check">{{ field }} {{ field.label }}</label>{{ field.errors }}</div>
-      {% elif field.name == "approved_groups" %}
-      <fieldset class="group-options"><legend>{{ field.label }}</legend>{{ field }}{{ field.errors }}</fieldset>
-      {% else %}
-      <div>{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<p class="muted">{{ field.help_text }}</p>{% endif %}</div>
-      {% endif %}
-    {% endfor %}
+
+  <fieldset class="policy-fields">
+    <legend>Policy details</legend>
+    <div class="policy-field-grid">
+      {% include "infrastructure/policy_field.html" with field=form.name %}
+      {% include "infrastructure/policy_field.html" with field=form.user_group %}
+      {% include "infrastructure/policy_field.html" with field=form.vlan %}
+      {% include "infrastructure/policy_field.html" with field=form.priority %}
+    </div>
   </fieldset>
-  {% endfor %}
-  <div class="actions">
+
+  <fieldset class="policy-fields">
+    <legend>Wi-Fi key constraints</legend>
+    <div class="policy-field-grid key-client-limit">
+      {% include "infrastructure/policy_field.html" with field=form.client_limit_mode %}
+      <div class="key-client-maximum{% if form.max_key_clients.errors %} has-errors{% endif %}">
+        {% include "infrastructure/policy_field.html" with field=form.max_key_clients %}
+      </div>
+    </div>
+  </fieldset>
+
+  <details class="policy-advanced" {% if form.show_advanced %}open{% endif %}>
+    <summary>Advanced placement</summary>
+    <div class="stack policy-advanced-content">
+      <fieldset class="policy-fields">
+        <legend>Capacity</legend>
+        <div class="policy-field-grid">
+          {% include "infrastructure/policy_field.html" with field=form.group_limit %}
+          {% include "infrastructure/policy_field.html" with field=form.group_headroom %}
+          {% include "infrastructure/policy_field.html" with field=form.max_profile_groups %}
+          {% include "infrastructure/policy_field.html" with field=form.max_profile_keys %}
+        </div>
+      </fieldset>
+      <fieldset class="policy-fields stack policy-group-placement">
+        <legend>MPSK groups</legend>
+        {% if form.approved_groups.field.choices %}
+        <fieldset class="group-options">
+          <legend>{{ form.approved_groups.label }}</legend>
+          {{ form.approved_groups }}
+        </fieldset>
+        {% else %}
+        <p class="muted">The last scan found no existing groups to approve.</p>
+        {% endif %}
+        {{ form.approved_groups.errors }}
+        <div><label class="check">{{ form.allow_create }} {{ form.allow_create.label }}</label>{{ form.allow_create.errors }}</div>
+        <div class="policy-group-prefix{% if form.prefix.errors %} has-errors{% endif %}">
+          {% include "infrastructure/policy_field.html" with field=form.prefix %}
+        </div>
+      </fieldset>
+    </div>
+  </details>
+
+  <div class="actions policy-editor-actions">
     <button type="submit" class="button primary">Save policy</button>
     <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Cancel</a>
   </div>

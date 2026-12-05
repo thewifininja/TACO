@@ -1,6 +1,8 @@
 from django import forms
 from django.contrib.auth.validators import UnicodeUsernameValidator
 
+from taco.list_forms import OperatorListFilter
+
 from .models import LocalGroup, LocalIdentity
 
 
@@ -20,3 +22,20 @@ class LocalPreviewForm(forms.Form):
         empty_label="All local users",
         label="Local group",
     )
+
+
+class LocalUsersFilter(OperatorListFilter):
+    def __init__(self, data, *, can_view_psk):
+        columns = [
+            ("email", "Filter users", [("", "All users"), ("present", "Has email"), ("missing", "No email")]),
+            ("group", "Filter by group", [
+                ("", "All groups"), ("none", "No groups"), *LocalGroup.objects.values_list("pk", "name"),
+            ]),
+            ("status", "Filter by status", [("", "All statuses"), ("enabled", "Enabled"), ("disabled", "Disabled")]),
+        ]
+        if can_view_psk:
+            columns.append(("psk", "Filter by Wi-Fi PSK", [
+                ("", "All key states"), ("available", "Available"),
+                ("missing", "No key"), ("unavailable", "Unavailable"),
+            ]))
+        super().__init__(data, placeholder="Search users and groups", columns=columns)

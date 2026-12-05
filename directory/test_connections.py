@@ -14,7 +14,7 @@ from django.urls import reverse
 from .connections import ManagedDirectory
 from .models import DirectoryConnection, SyncRun
 from .providers import MockWorkspace
-from .sync import claim_sync, finish_sync, latest_success, process_one
+from .sync import claim_sync, finish_sync, latest_success, process_one, queue_sync
 
 
 class DirectoryConnectionTests(TestCase):
@@ -68,15 +68,16 @@ class DirectoryConnectionTests(TestCase):
             self.assertTrue(process_one(ManagedDirectory(staff.pk), source=staff.source))
             adapter.assert_called_once_with("Cstaff", "delegate@example.test", key_data=self.key_data)
 
-        snapshot = latest_success(staff.source)
+        self.assertIsNotNone(latest_success(staff.source))
         self.assertIsNone(latest_success(students.source))
         self.assertContains(self.client.get(f"/?source={staff.source}"), "Last successful sync")
         self.assertContains(self.client.get(f"/?source={students.source}"), "Waiting for a directory snapshot")
-        response = self.client.post(f"/policy/?source={staff.source}", {
-            "revision": snapshot.pk, "group": "wifi", "match_mode": "all",
-        })
-        self.assertContains(response, "2 of 5 eligible")
-        self.assertContains(self.client.get(f"/policy/?source={students.source}"), "Sync the directory first")
+        self.assertEqual(
+            self.client.get(reverse("remote_users"), {"source": staff.source}).context["page"].paginator.count, 5,
+        )
+        self.assertEqual(
+            self.client.get(reverse("remote_users"), {"source": students.source}).context["page"].paginator.count, 0,
+        )
 
     def test_disable_cancels_work_and_preserves_connection_identity(self):
         connection = self.create_connection("Staff", "Cstaff")
@@ -133,3 +134,138 @@ class DirectoryConnectionTests(TestCase):
         response = self.client.get(remote_users, {"source": "builtin"})
         self.assertEqual({name for _, name in response.context["rows"]}, {"Mock directory"})
         self.assertEqual(response.context["page"].paginator.count, 5)
+
+    def test_source_and_remote_user_column_filters(self):
+        staff = self.create_connection("Staff", "Cstaff")
+        students = self.create_connection("Students", "Cstudents")
+        students.enabled = False
+        students.save(update_fields=["enabled"])
+        response = self.client.get(reverse("directory"), {
+            "source": staff.source, "status": "disabled", "search": "Google",
+        })
+        self.assertEqual(response.context["connections"], [students])
+        self.assertEqual(response.context["connection"], staff)
+        self.assertContains(response, 'aria-label="Filter by status (active)"')
+        self.assertContains(response, f'name="source" value="{staff.source}"')
+
+        self.client.post(f"/sync/?source={staff.source}")
+        self.assertTrue(process_one(MockWorkspace(), source=staff.source))
+        response = self.client.get(reverse("remote_users"), {
+            "source": staff.source, "group": "wifi-eligible", "status": "active", "ou": "Employees",
+        })
+        self.assertEqual(
+            [identity.email for identity, _ in response.context["rows"]], ["alex@example.test"],
+        )
+
+    def test_remote_keys_cover_active_users_without_a_deployment_policy(self):
+        from secrets import token_hex
+
+        from credentials.models import RemotePsk, RemotePskReveal
+
+        staff = self.create_connection("Staff", "Cstaff")
+        students = self.create_connection("Students", "Cstudents")
+        edit = reverse("directory_connection_edit", args=[staff.pk])
+        self.assertContains(self.client.get(edit), "Wi-Fi PSK generation")
+        data = {
+            "name": staff.name, "subject": staff.subject, "enabled": "on",
+            "psk-generation_style": "words", "psk-word_count": 4, "psk-separator": "dot",
+        }
+        self.assertContains(self.client.post(edit, {**data, "psk-word_count": 9}), "less than or equal to 8")
+        self.assertRedirects(self.client.post(edit, data), f"/?source={staff.source}")
+        staff.refresh_from_db()
+        self.assertEqual(staff.psk_generation_settings["generation_style"], "words")
+        with TemporaryDirectory() as temporary:
+            key_path = Path(temporary, "psk")
+            key_path.write_text(token_hex(32))
+            with self.settings(PSK_KEY_FILE=key_path):
+                for source in (staff, students):
+                    self.client.post(f"/sync/?source={source.source}")
+                    self.assertTrue(process_one(MockWorkspace(), source=source.source))
+
+                url = reverse("generate_remote_keys")
+                self.assertContains(self.client.get(reverse("remote_users")), "Generate missing PSKs")
+                self.assertRedirects(self.client.post(url), reverse("remote_users"))
+                expected = latest_success(staff.source).identities.filter(suspended=False).count()
+                self.assertEqual(RemotePsk.objects.count(), expected * 2)
+                staff_key = RemotePsk.objects.get(connection=staff, external_id="alex")
+                student_key = RemotePsk.objects.get(connection=students, external_id="alex")
+                self.assertNotEqual(staff_key.ciphertext, student_key.ciphertext)
+                ciphertext = staff_key.ciphertext
+
+                self.client.post(f"/sync/?source={staff.source}")
+                self.assertTrue(process_one(MockWorkspace(), source=staff.source))
+                self.client.post(url)
+                staff_key.refresh_from_db()
+                self.assertEqual(staff_key.ciphertext, ciphertext)
+                self.assertEqual(RemotePsk.objects.count(), expected * 2)
+
+                reveal = reverse("reveal_remote_psk", args=[staff_key.pk])
+                self.assertContains(self.client.get(reverse("remote_users")), reveal)
+                response = self.client.post(reveal)
+                from credentials.psk import COMMON_WORDS
+
+                words = response.json()["key"].split(".")
+                self.assertEqual(len(words), 4)
+                self.assertTrue(set(words) <= set(COMMON_WORDS))
+                student_reveal = reverse("reveal_remote_psk", args=[student_key.pk])
+                self.assertRegex(self.client.post(student_reveal).json()["key"], r"^[A-Za-z0-9]{32}$")
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assertEqual(RemotePskReveal.objects.get(credential=staff_key).operator, self.admin)
+                self.client.force_login(self.operator)
+                self.assertEqual(self.client.post(url).status_code, 403)
+                self.assertEqual(self.client.post(reveal).status_code, 403)
+                self.client.force_login(self.admin)
+                run, _ = queue_sync(self.admin, staff.source)
+                SyncRun.objects.filter(pk=run.pk).update(status=SyncRun.Status.FAILED)
+                self.assertEqual(self.client.post(reveal).status_code, 409)
+
+    def test_edit_remote_psk_reuses_generation_options_and_protects_replacements(self):
+        from credentials.models import RemotePsk, RemotePskChange
+
+        staff = self.create_connection("Staff", "Cstaff")
+        staff.psk_generation_settings = {"minimum": 12, "maximum": 12}
+        staff.save(update_fields=["psk_generation_settings"])
+        self.client.post(f"/sync/?source={staff.source}")
+        self.assertTrue(process_one(MockWorkspace(), source=staff.source))
+        identity = latest_success(staff.source).identities.get(external_id="alex")
+        url = reverse("edit_remote_psk", args=[identity.pk])
+        with TemporaryDirectory() as temporary:
+            key_path = Path(temporary, "psk")
+            key_path.write_text(token_hex(32))
+            with self.settings(PSK_KEY_FILE=key_path):
+                self.assertContains(self.client.get(reverse("remote_users")), url)
+                self.assertEqual(self.client.get(url).context["generate_form"]["minimum"].value(), 12)
+                manual = {"action": "manual", "manual-revision": 0, "manual-key": "manual-test-key"}
+                self.assertRedirects(self.client.post(url, manual), url)
+                key = RemotePsk.objects.get(connection=staff, external_id=identity.external_id)
+                ciphertext = key.ciphertext
+                self.assertContains(self.client.get(url), "Inherit deployment policy")
+                override = {"action": "constraints", "constraints-revision": 0, "constraints-client_limit_mode": "specified"}
+                self.assertContains(self.client.post(url, override), "Enter the maximum number of clients")
+                self.assertRedirects(self.client.post(url, {**override, "constraints-max_key_clients": 2}), url)
+                key.refresh_from_db()
+                self.assertEqual((key.client_limit_mode, key.max_key_clients, key.revision), ("specified", 2, 1))
+                self.assertEqual(key.ciphertext, ciphertext)
+
+                generated = {
+                    "action": "generate", "generate-revision": 1,
+                    "generate-minimum": 12, "generate-maximum": 12,
+                    "generate-character_sets": ["lower", "digits"],
+                }
+                response = self.client.post(url, generated)
+                self.assertTrue(response.context["generate_form"]["confirm_replace"].errors)
+                generated["generate-confirm_replace"] = "on"
+                self.assertRedirects(self.client.post(url, generated), url)
+                self.assertContains(self.client.post(url, generated), "current PSK has changed")
+                key.refresh_from_db()
+                self.assertEqual(key.revision, 2)
+                self.assertEqual(
+                    list(RemotePskChange.objects.order_by("pk").values_list("action", flat=True)),
+                    ["manual", "constraint", "generated"],
+                )
+                reveal = reverse("reveal_remote_psk", args=[key.pk])
+                self.assertRegex(self.client.post(reveal).json()["key"], r"^[a-z0-9]{12}$")
+                self.assertNotContains(self.client.get(url), "manual-test-key")
+                self.client.force_login(self.operator)
+                self.assertEqual(self.client.get(url).status_code, 403)
+                self.assertEqual(self.client.post(url, manual).status_code, 403)

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Bulk edit local users · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Bulk edit local users</h1><p class="muted">{{ identities|length }} selected</p></div>
+  <a class="button secondary" href="{% url 'local_users' %}">Back to Local users</a>
+</header>
+{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+<details class="card editor">
+  <summary>Review selected users</summary>
+  <ul>
+    {% for identity in identities %}
+    <li>{{ identity.display_name }} ({{ identity.username }}){% if not identity.enabled %} · Disabled{% endif %}</li>
+    {% endfor %}
+  </ul>
+</details>
+<section class="card editor stack">
+  <h2>Status</h2>
+  <form method="post" class="actions">
+    {% csrf_token %}
+    <input type="hidden" name="selection" value="{{ selection }}">
+    <button class="button secondary" name="action" value="enable">Enable selected users</button>
+    <button class="button secondary" name="action" value="disable">Disable selected users</button>
+  </form>
+</section>
+<section class="card editor stack">
+  <h2>Group membership</h2>
+  {% if has_groups %}
+  <form method="post" class="stack">
+    {% csrf_token %}
+    <input type="hidden" name="selection" value="{{ selection }}">
+    <fieldset class="group-options">
+      <legend>Groups to add or remove</legend>
+      {{ group_form.groups }}{{ group_form.groups.errors }}
+    </fieldset>
+    <div class="actions">
+      <button class="button secondary" name="action" value="add_groups">Add to groups</button>
+      <button class="button secondary" name="action" value="remove_groups">Remove from groups</button>
+    </div>
+  </form>
+  {% else %}
+  <p class="muted">Create a local group in <a href="{% url 'user_groups' %}">User Groups</a> first.</p>
+  {% endif %}
+</section>
+{% if generate_form %}
+<section class="card editor stack">
+  <h2>Wi-Fi PSK</h2>
+  <p class="muted">Generate an individual key for each enabled user without a key. Disabled users are skipped.</p>
+  <form method="post" class="stack">
+    {% csrf_token %}
+    <input type="hidden" name="selection" value="{{ selection }}">
+    {{ generate_form.non_field_errors }}
+    {% include "credentials/generation_options.html" %}
+    <label class="check"><input type="checkbox" name="replace" {% if replace %}checked{% endif %}> Replace existing keys too</label>
+    <p class="muted">If a key is already deployed, update the controller before giving out its replacement.</p>
+    <div><button class="button primary" name="action" value="generate">Generate Wi-Fi keys</button></div>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

@@ -3,7 +3,7 @@
 {% block content %}
 <header class="page-heading">
   <div><h1>Local policy preview</h1><p class="muted">See who qualifies among your local users.</p></div>
-  <a class="button secondary" href="{% url 'preview' %}">Preview synced directory</a>
+  <a class="button secondary" href="{% url 'local_users' %}">Back to Local users</a>
 </header>
 <form class="card editor stack" method="post">
   {% csrf_token %}

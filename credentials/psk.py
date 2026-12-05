@@ -9,7 +9,7 @@ from django.db import transaction
 
 from directory.models import LocalIdentity
 
-from .models import LocalPsk, PskEvent
+from .models import LocalPsk, PskEvent, RemotePsk
 
 
 NONCE_SIZE = 12
@@ -28,6 +28,13 @@ def load_key():
     except (OSError, ValueError):
         raise PskError("The PSK encryption key file is missing or invalid.") from None
     return key
+
+
+def current_key_fingerprint(key):
+    fingerprint = sha256(key).hexdigest()
+    if any(model.objects.exclude(key_fingerprint=fingerprint).exists() for model in (LocalPsk, RemotePsk)):
+        raise PskError("Restore the original encryption key before saving PSKs.")
+    return fingerprint
 
 
 def binding(identity_id):
@@ -65,9 +72,7 @@ def save(identity_id, operator, plaintext, action, expected_revision):
         raise PskError("The current PSK has changed. Reload this page before trying again.")
 
     key = load_key()
-    fingerprint = sha256(key).hexdigest()
-    if LocalPsk.objects.exclude(key_fingerprint=fingerprint).exists():
-        raise PskError("Restore the original encryption key before saving PSKs.")
+    fingerprint = current_key_fingerprint(key)
 
     nonce = token_bytes(NONCE_SIZE)
     ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode("ascii"), binding(identity.pk))
@@ -95,3 +100,20 @@ def reveal(identity_id, operator):
         credential=credential, operator=operator, action=PskEvent.Action.REVEALED
     )
     return plaintext.decode("ascii")
+
+
+@transaction.atomic
+def save_constraints(identity_id, operator, *, mode, maximum, expected_revision):
+    LocalIdentity.objects.select_for_update().get(pk=identity_id)
+    credential = LocalPsk.objects.defer("ciphertext").filter(identity_id=identity_id).first()
+    if credential is None:
+        raise PskError("Set a PSK for this user first.")
+    if credential.constraints_revision != expected_revision:
+        raise PskError("The key constraints have changed. Reload this page before trying again.")
+    if (mode, maximum) == (credential.client_limit_mode, credential.max_key_clients):
+        return
+    credential.client_limit_mode = mode
+    credential.max_key_clients = maximum
+    credential.constraints_revision += 1
+    credential.save(update_fields=["client_limit_mode", "max_key_clients", "constraints_revision"])
+    PskEvent.objects.create(credential=credential, operator=operator, action=PskEvent.Action.CONSTRAINT)

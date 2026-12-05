@@ -15,15 +15,17 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
+from credentials import psk, remote_psk
+from credentials.forms import PskGenerationSettingsForm
+from credentials.models import RemotePsk
+from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
 
 from .connection_forms import GoogleConnectionForm, SampleConnectionForm
 from .connection_key import seal
 from .connections import invalidate_active_syncs
-from .forms import PreviewForm
 from .google_workspace import SCOPES
 from .models import DirectoryConnection, Identity, SyncRun
-from .policy import evaluate
 from .providers import DirectoryImportError
 from .sync import ACTIVE_STATES, latest_success, queue_sync
 
@@ -54,7 +56,6 @@ def source_context(connection, *, builtin=False):
         "default_source_label": "Google Workspace (deployment)" if settings.WORKSPACE_CUSTOMER else "Mock directory",
         "deployment_source_configured": bool(settings.WORKSPACE_CUSTOMER),
         "overview_url": source_url("directory", connection, builtin=builtin),
-        "preview_url": source_url("preview", connection, builtin=builtin),
         "sync_url": source_url("sync", connection, builtin=builtin),
         "remote_users_url": source_url("remote_users", connection, builtin=builtin),
     }
@@ -68,6 +69,36 @@ def overview(request):
     connection = requested_connection(request)
     builtin = request.GET.get("source") == "builtin"
     context = source_context(connection, builtin=builtin)
+    filters = OperatorListFilter(request.GET, placeholder="Search remote sources", columns=[
+        ("name", "Filter by source name", None),
+        ("provider", "Filter by provider", [("", "All providers"), *DirectoryConnection.Provider.choices]),
+        ("status", "Filter by status", [("", "All statuses"), ("enabled", "Enabled"), ("disabled", "Disabled")]),
+    ])
+    context.update(filters.table_context())
+    values = filters.cleaned_data
+    connections = context["connections"]
+    provider = values.get("provider")
+    status = values.get("status")
+    name = values.get("name")
+    search = values.get("search")
+    default_label = context["default_source_label"]
+    show_deployment = context["deployment_source_configured"]
+    if name:
+        connections = connections.filter(name__icontains=name)
+        show_deployment = show_deployment and name.casefold() in default_label.casefold()
+    if search:
+        matching_providers = [
+            key for key, label in DirectoryConnection.Provider.choices if search.casefold() in label.casefold()
+        ]
+        connections = connections.filter(Q(name__icontains=search) | Q(provider__in=matching_providers))
+        show_deployment = show_deployment and search.casefold() in default_label.casefold()
+    if provider:
+        connections = connections.filter(provider=provider)
+        show_deployment = show_deployment and provider == DirectoryConnection.Provider.GOOGLE
+    if status:
+        connections = connections.filter(enabled=status == "enabled")
+        show_deployment = show_deployment and status == "enabled"
+    context.update(connections=list(connections), show_deployment=show_deployment)
     if not connection and not builtin:
         return render(request, "directory/overview.html", context)
 
@@ -114,30 +145,6 @@ def request_sync(request):
 
 @login_required
 @never_cache
-@require_http_methods(["GET", "HEAD", "POST"])
-def preview(request):
-    require_operator(request)
-    connection = requested_connection(request)
-    snapshot = latest_success(connection.source if connection else None)
-    form = None
-    results = None
-    if snapshot:
-        form = PreviewForm(snapshot, request.POST if request.method == "POST" else None)
-        if form.is_valid():
-            selected = {key: value for key, value in form.cleaned_data.items() if key != "revision"}
-            results = evaluate(snapshot, **selected)
-
-    return render(request, "directory/preview.html", {
-        **source_context(connection, builtin=connection is None),
-        "snapshot": snapshot,
-        "form": form,
-        "results": results,
-        "eligible_count": sum(result.eligible for result in (results or ())),
-    })
-
-
-@login_required
-@never_cache
 @require_safe
 def add_connection(request):
     require_operator(request)
@@ -160,6 +167,30 @@ def add_connection(request):
 
 @login_required
 @never_cache
+@require_POST
+def generate_remote_keys(request):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    connection = requested_connection(request)
+    if request.GET.get("source") == "builtin":
+        raise Http404
+    sources = DirectoryConnection.objects.filter(provider=DirectoryConnection.Provider.GOOGLE).defer("encrypted_key")
+    if connection:
+        sources = sources.filter(pk=connection.pk)
+    try:
+        issued, skipped = remote_psk.issue_missing(sources, request.user)
+    except psk.PskError as error:
+        messages.error(request, str(error))
+    else:
+        messages.success(request, f"Generated {issued} new remote Wi-Fi keys. Existing keys were preserved.")
+        if skipped:
+            messages.info(request, f"Skipped {skipped} sources without a current successful sync or with sync disabled.")
+    return HttpResponseRedirect(source_url("remote_users", connection))
+
+
+@login_required
+@never_cache
 @require_safe
 def remote_users(request):
     require_operator(request)
@@ -178,13 +209,61 @@ def remote_users(request):
         Identity.objects.filter(run_id__in=revisions)
         .select_related("run", "org_unit").prefetch_related("groups").order_by("email", "pk")
     )
-    query = request.GET.get("q", "").strip()[:150]
-    if query:
-        identities = identities.filter(Q(email__icontains=query) | Q(display_name__icontains=query))
+    filters = OperatorListFilter(request.GET, placeholder="Search users, OUs, and groups", search_name="q", columns=[
+        ("user", "Filter by name or email", None),
+        ("source", "Filter by source", [
+            ("", "All configured sources"),
+            *((item.source, item.name) for item in context["connections"]),
+            ("builtin", context["default_source_label"]),
+        ]),
+        ("ou", "Filter by OU path", None),
+        ("group", "Filter by group email", None),
+        ("status", "Filter by status", [
+            ("", "All statuses"), ("active", "Active"), ("suspended", "Suspended or archived"),
+        ]),
+    ])
+    table_context = filters.table_context()
+    values = filters.cleaned_data
+    if query := values.get("q"):
+        identities = identities.filter(
+            Q(email__icontains=query) | Q(display_name__icontains=query)
+            | Q(org_unit__path__icontains=query) | Q(groups__email__icontains=query),
+        ).distinct()
+    if user := values.get("user"):
+        identities = identities.filter(Q(email__icontains=user) | Q(display_name__icontains=user))
+    if ou := values.get("ou"):
+        identities = identities.filter(org_unit__path__icontains=ou)
+    if group := values.get("group"):
+        identities = identities.filter(groups__email__icontains=group).distinct()
+    if status := values.get("status"):
+        identities = identities.filter(suspended=status == "suspended")
     page = Paginator(identities, 50).get_page(request.GET.get("page"))
     rows = [(identity, names[identity.run.source]) for identity in page]
+    generate_url = None
+    if request.user.is_superuser and not builtin:
+        google_sources = [
+            item for item in context["connections"]
+            if item.provider == DirectoryConnection.Provider.GOOGLE and (connection is None or item.pk == connection.pk)
+        ]
+        if google_sources:
+            generate_url = source_url("generate_remote_keys", connection)
+            keys = {
+                (connection_id.hex, external_id): pk
+                for pk, connection_id, external_id in RemotePsk.objects.filter(
+                    connection_id__in=[item.pk for item in google_sources],
+                    external_id__in=[identity.external_id for identity, _ in rows],
+                ).values_list("pk", "connection_id", "external_id")
+            }
+            enabled_sources = [item.source for item in google_sources if item.enabled]
+            latest_run_ids = set(
+                SyncRun.objects.filter(source__in=enabled_sources).order_by().values("source")
+                .annotate(latest=Max("pk")).values_list("latest", flat=True)
+            )
+            for identity, _ in rows:
+                identity.can_edit_key = identity.run_id in latest_run_ids and not identity.suspended
+                identity.remote_key_id = keys.get((identity.run.source, identity.external_id))
     return render(request, "directory/remote_users.html", {
-        **context, "rows": rows, "page": page, "query": query, "builtin": builtin,
+        **context, **table_context, "rows": rows, "page": page, "generate_url": generate_url,
     })
 
 
@@ -213,9 +292,18 @@ def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOG
             request.FILES if request.method == "POST" else None,
             instance=instance,
         )
-        if form.is_valid():
+        generation_form = None
+        if not sample:
+            generation_post = request.POST if "psk-generation_style" in request.POST else None
+            generation_form = PskGenerationSettingsForm(
+                generation_post, initial=instance.psk_generation_settings if instance else None, prefix="psk",
+            )
+        generation_valid = generation_form is None or not generation_form.is_bound or generation_form.is_valid()
+        if form.is_valid() and generation_valid:
             connection = form.save(commit=False)
             connection.provider = provider
+            if generation_form and generation_form.is_bound:
+                connection.psk_generation_settings = generation_form.cleaned_data
             try:
                 key = form.cleaned_data.get("service_account_key")
                 if key is not None:
@@ -234,5 +322,6 @@ def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOG
         "connection": instance,
         "sample": sample,
         "scopes": SCOPES,
+        "generate_form": generation_form,
         "cancel_url": source_url("directory", instance),
     })

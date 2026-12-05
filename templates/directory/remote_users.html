@@ -1,32 +1,38 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Remote Users · TACO{% endblock %}
 {% block content %}
 <header class="page-heading">
   <div><h1>Remote Users</h1><p class="muted">Users and memberships from each source’s latest successful sync.</p></div>
   <a class="button secondary" href="{% url 'directory' %}">Remote User Sources</a>
 </header>
-<form method="get" class="source-picker remote-filters">
-  <div>
-    <label for="remote-source">Source</label>
-    <select id="remote-source" name="source">
-      <option value="" {% if not connection and not builtin %}selected{% endif %}>All configured sources</option>
-      {% for candidate in connections %}
-      <option value="{{ candidate.source }}" {% if candidate.pk == connection.pk %}selected{% endif %}>{{ candidate.name }}{% if not candidate.enabled %} (disabled){% endif %}</option>
-      {% endfor %}
-      <option value="builtin" {% if builtin %}selected{% endif %}>{{ default_source_label }}</option>
-    </select>
+<section class="card table-card operator-list-card viewport-list">
+  {% url 'remote_users' as list_url %}
+  <div class="section-heading operator-list-toolbar">
+    {% include "components/list_search.html" with search_url=list_url search_field=filters.q %}
+    <div class="actions">
+      <p class="muted">{{ page.paginator.count }} synced user{{ page.paginator.count|pluralize }}</p>
+      {% if generate_url %}
+      <form method="post" action="{{ generate_url }}">
+        {% csrf_token %}
+        <button class="button secondary" type="submit"
+                title="Generate for all active users in {% if connection %}this source{% else %}configured Google sources{% endif %}, across all pages">Generate missing PSKs</button>
+      </form>
+      {% endif %}
+      {% if has_filters or filters.errors %}<a class="button secondary" href="{{ list_url }}">Clear filters</a>{% endif %}
+    </div>
   </div>
-  <div>
-    <label for="remote-search">Name or email</label>
-    <input id="remote-search" name="q" type="search" value="{{ query }}" maxlength="150">
-  </div>
-  <button type="submit" class="button secondary">Filter</button>
-</form>
-<section class="card table-card">
-  <div class="section-heading"><h2>Synced users <span class="muted">({{ page.paginator.count }})</span></h2></div>
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Synced users">
+  {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Synced users">
     <table>
-      <thead><tr><th scope="col">User</th><th scope="col">Source</th><th scope="col">OU</th><th scope="col">Groups</th><th scope="col">Status</th></tr></thead>
+      <thead><tr>
+        <th scope="col" aria-label="User">{% include "components/column_filter.html" with heading="User" field=filters.user %}</th>
+        <th scope="col" aria-label="Source">{% include "components/column_filter.html" with heading="Source" field=filters.source %}</th>
+        <th scope="col" aria-label="OU">{% include "components/column_filter.html" with heading="OU" field=filters.ou %}</th>
+        <th scope="col" aria-label="Groups">{% include "components/column_filter.html" with heading="Groups" field=filters.group %}</th>
+        <th scope="col" aria-label="Status">{% include "components/column_filter.html" with heading="Status" field=filters.status align_end=True %}</th>
+        {% if generate_url %}<th scope="col">Wi-Fi PSK</th>{% endif %}
+      </tr></thead>
       <tbody>
       {% for identity, source_name in rows %}
         <tr>
@@ -35,19 +41,36 @@
           <td>{{ identity.org_unit.path }}</td>
           <td>{% for group in identity.groups.all %}{{ group.email }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</td>
           <td>{% if identity.suspended %}<span class="status neutral">Suspended or archived</span>{% else %}<span class="status succeeded">Active</span>{% endif %}</td>
+          {% if generate_url %}
+          <td>
+            <div class="actions">
+            {% if identity.remote_key_id and identity.can_edit_key %}
+            {% url 'reveal_remote_psk' identity.remote_key_id as reveal_url %}
+            {% include "credentials/inline_psk.html" with field_id=identity.remote_key_id display_name=identity.display_name %}
+            {% elif identity.remote_key_id %}<span class="muted">Unavailable</span>
+            {% endif %}
+            {% if identity.can_edit_key %}
+            {% url 'edit_remote_psk' identity.pk as edit_url %}
+            {% include "components/edit_link.html" with edit_label="Edit PSK for "|add:identity.display_name %}
+            {% elif not identity.remote_key_id %}<span class="muted">—</span>{% endif %}
+            </div>
+          </td>
+          {% endif %}
         </tr>
       {% empty %}
-        <tr><td colspan="5" class="muted">{% if query %}No synced users match your search.{% else %}No users from the selected sources have been synced yet.{% endif %}</td></tr>
+        <tr><td colspan="{% if generate_url %}6{% else %}5{% endif %}" class="muted">{% if has_filters %}No synced users match these filters.{% else %}No users from the selected sources have been synced yet.{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
   {% if page.has_other_pages %}
-  <div class="section-heading">
+  <div class="section-heading operator-list-footer">
     {% if page.has_previous %}<a class="button secondary" href="{% querystring page=page.previous_page_number %}">Previous</a>{% endif %}
     <span class="muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
     {% if page.has_next %}<a class="button secondary" href="{% querystring page=page.next_page_number %}">Next</a>{% endif %}
   </div>
   {% endif %}
 </section>
+{% include "components/list_script.html" %}
+{% if generate_url %}<script src="{% static 'inline-psk.js' %}" defer></script>{% endif %}
 {% endblock %}

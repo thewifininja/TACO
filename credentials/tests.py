@@ -40,11 +40,17 @@ class LocalPskTests(TestCase):
         return self.client.post(url or self.url, data)
 
     def test_bounded_generation_and_audited_reveal(self):
-        options = self.client.get(self.url)
-        for label in ("Generate PSK", "Save manual PSK", "Minimum length", "Maximum length"):
+        edit_url = reverse("local_user_edit", args=[self.identity.pk])
+        listing = self.client.get(reverse("local_users"))
+        self.assertContains(listing, f'href="{edit_url}"', count=1)
+        self.assertNotContains(listing, f'href="{self.url}"')
+        options = self.client.get(edit_url)
+        for label in ("Display name", "Generate PSK", "Save manual PSK", "Minimum length", "Maximum length"):
             self.assertContains(options, label)
-        self.assertRedirects(self.generate(), self.url)
-        self.assertEqual(self.generate().status_code, 200)
+        self.assertRedirects(self.generate(edit_url), edit_url + "#wifi-psk")
+        self.assertEqual(self.generate(edit_url).status_code, 200)
+        self.identity.refresh_from_db()
+        self.assertEqual(self.identity.display_name, "Wi-Fi User")
         self.assertEqual(LocalPsk.objects.count(), 1)
         self.assertEqual(PskEvent.objects.count(), 1)
 
@@ -72,6 +78,9 @@ class LocalPskTests(TestCase):
         self.client.force_login(self.operator)
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.assertEqual(self.client.post(self.url, {"action": "reveal"}).status_code, 403)
+        edit_url = reverse("local_user_edit", args=[self.identity.pk])
+        self.assertNotContains(self.client.get(edit_url), "Wi-Fi PSK")
+        self.assertEqual(self.client.post(edit_url, {"action": "reveal"}).status_code, 403)
         self.assertNotContains(self.client.get(reverse("local_users")), "Reveal PSK")
 
         self.client.force_login(self.admin)
@@ -135,7 +144,7 @@ class LocalPskTests(TestCase):
         response = self.client.post(new, data)
         identity = LocalIdentity.objects.get(username="new-user")
         key_url = reverse("local_psk", args=[identity.pk])
-        self.assertRedirects(response, key_url)
+        self.assertRedirects(response, reverse("local_user_edit", args=[identity.pk]) + "#wifi-psk")
         self.assertIsNone(self.client.get(key_url).context["plaintext"])
         value = self.client.post(key_url, {"action": "reveal"}).context["plaintext"]
         self.assertRegex(value, r"^[A-Z0-9]{10,12}$")
@@ -190,7 +199,7 @@ class LocalPskTests(TestCase):
         response = self.client.post(url, data)
         identity = LocalIdentity.objects.get(username="manual-user")
         key_url = reverse("local_psk", args=[identity.pk])
-        self.assertRedirects(response, key_url)
+        self.assertRedirects(response, reverse("local_user_edit", args=[identity.pk]) + "#wifi-psk")
         self.assertNotContains(self.client.get(key_url), "custom")
         self.assertEqual(self.client.post(key_url, {"action": "reveal"}).context["plaintext"], data["manual-key"])
         self.assertEqual(identity.psk.events.filter(action=PskEvent.Action.MANUAL).count(), 1)
@@ -263,6 +272,64 @@ class LocalPskTests(TestCase):
         response = self.client.post(url, data)
         identity = LocalIdentity.objects.get(username="word-user")
         key_url = reverse("local_psk", args=[identity.pk])
-        self.assertRedirects(response, key_url)
+        self.assertRedirects(response, reverse("local_user_edit", args=[identity.pk]) + "#wifi-psk")
         value = self.client.post(key_url, {"action": "reveal"}).context["plaintext"]
         self.assertRegex(value, r"^[a-z]+(?: [a-z]+){2}$")
+
+    def test_bulk_generation_filters_skips_and_rejects_stale_replacement(self):
+        self.generate()
+        other = LocalIdentity.objects.create(username="other", display_name="Other")
+        disabled = LocalIdentity.objects.create(username="disabled", display_name="Disabled", enabled=False)
+        listing = self.client.get(reverse("local_users"), {"psk": "available"})
+        self.assertEqual(listing.context["identities"], [self.identity])
+        bulk = reverse("local_user_bulk_edit")
+        users = [self.identity.pk, other.pk, disabled.pk]
+        review = self.client.post(bulk, {"action": "review", "users": users})
+        data = {
+            "action": "generate", "selection": review.context["selection"],
+            "bulk-psk-minimum": 24, "bulk-psk-maximum": 24, "bulk-psk-character_sets": ["lower", "digits"],
+        }
+        self.assertRedirects(self.client.post(bulk, data), reverse("local_users"))
+        self.assertEqual(LocalPsk.objects.get(identity=self.identity).revision, 1)
+        self.assertEqual(LocalPsk.objects.get(identity=other).revision, 1)
+        self.assertFalse(LocalPsk.objects.filter(identity=disabled).exists())
+        data["replace"] = "on"
+        stale = self.client.post(bulk, data)
+        self.assertContains(stale, "status or key changed")
+        self.assertEqual(PskEvent.objects.count(), 2)
+
+        review = self.client.post(bulk, {"action": "review", "users": users})
+        data["selection"] = review.context["selection"]
+        self.assertRedirects(self.client.post(bulk, data), reverse("local_users"))
+        self.assertCountEqual(LocalPsk.objects.values_list("revision", flat=True), [2, 2])
+        self.assertEqual(PskEvent.objects.count(), 4)
+
+    def test_per_key_constraints_are_audited_and_do_not_replace_the_passphrase(self):
+        self.generate()
+        key = LocalPsk.objects.get(identity=self.identity)
+        original_ciphertext = bytes(key.ciphertext)
+        edit_url = reverse("local_user_edit", args=[self.identity.pk])
+        self.assertContains(self.client.get(edit_url), "Inherit deployment policy")
+        data = {
+            "action": "constraints", "constraints-revision": 0,
+            "constraints-client_limit_mode": "specified",
+        }
+        self.assertContains(self.client.post(edit_url, data), "Enter the maximum number of clients")
+        data["constraints-max_key_clients"] = 2
+        self.client.force_login(self.operator)
+        self.assertEqual(self.client.post(edit_url, data).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertRedirects(self.client.post(edit_url, data), edit_url + "#wifi-psk")
+        key.refresh_from_db()
+        self.assertEqual((key.client_limit_mode, key.max_key_clients), ("specified", 2))
+        self.assertEqual(key.constraints_revision, 1)
+        self.assertEqual(
+            PskEvent.objects.get(action=PskEvent.Action.CONSTRAINT).operator_id, self.admin.pk,
+        )
+        self.assertContains(self.client.post(edit_url, data), "key constraints have changed")
+        data.update({"constraints-revision": 1, "constraints-client_limit_mode": "inherit"})
+        self.assertRedirects(self.client.post(edit_url, data), edit_url + "#wifi-psk")
+        key.refresh_from_db()
+        self.assertEqual((key.client_limit_mode, key.max_key_clients), (None, None))
+        self.assertEqual(key.revision, 1)
+        self.assertEqual(bytes(key.ciphertext), original_ciphertext)

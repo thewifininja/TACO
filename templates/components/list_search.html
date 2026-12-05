@@ -1,0 +1,10 @@
+<form id="operator-list-filters" class="operator-list-search" method="get" action="{{ search_url }}">
+      {{ search_field }}
+      {% if retained_source %}<input type="hidden" name="source" value="{{ retained_source }}">{% endif %}
+      <button class="button secondary" type="submit" aria-label="Search" title="Search">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+             stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.25"/><path d="m10 10 3 3"/>
+        </svg>
+      </button>
+    </form>

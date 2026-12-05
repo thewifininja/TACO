@@ -8,6 +8,7 @@ from directory.providers import MockWorkspace
 from directory.sync import latest_success, process_one, queue_sync
 
 from .models import DeploymentPolicy, FortiGate
+from .provisioning import key_entry_name
 
 
 class SyncPreviewTests(TestCase):
@@ -79,3 +80,271 @@ class SyncPreviewTests(TestCase):
         ])
         self.assertEqual([row.winner.name for row in rows], ["Staff 1", "Staff 2"])
         self.assertFalse(LocalPsk.objects.exists())
+
+    def test_single_local_key_check_uses_live_inventory_and_blocks_collisions(self):
+        from unittest.mock import patch
+
+        staff = LocalGroup.objects.create(name="Staff")
+        identity = LocalIdentity.objects.create(username="alex", display_name="Alex")
+        identity.groups.add(staff)
+        LocalPsk.objects.create(identity=identity, ciphertext=b"demo-encrypted-value", key_fingerprint="demo")
+        policy = self.policy("Staff access", priority=10, vlan=911, local_group=staff)
+        policy.approved_groups = ["Lab", "Wrong VLAN"]
+        policy.save(update_fields=["approved_groups"])
+        named_entry = key_entry_name(self.target.pk, identity.pk, identity.username)
+        self.assertRegex(named_entry, r"^taco-alex-[0-9a-f]{12}$")
+        lab = {"name": "Lab", "vlan": 911, "key_count": 0, "key_names": []}
+        inventory = {"profiles": [{"name": "Campus", "groups": [
+            {"name": "Wrong VLAN", "vlan": 912, "key_count": 0, "key_names": []},
+            lab,
+        ]}]}
+        with patch("infrastructure.views.profile_request", return_value=inventory) as discover:
+            self.assertContains(self.client.get(self.url), "Check FortiGate")
+            discover.assert_not_called()
+            response = self.client.post(self.url, {"identity": identity.pk})
+            discover.assert_called_once_with(self.target, include_key_names=True)
+            self.assertContains(response, named_entry)
+            self.assertNotContains(response, "demo-encrypted-value")
+            self.assertEqual(response.context["addition"].group, "Lab")
+
+            lab.update(key_count=1, key_names=[named_entry.upper()])
+            self.assertContains(self.client.post(self.url, {"identity": identity.pk}), "already exists")
+            identity.username = "alex-renamed"
+            identity.save(update_fields=["username"])
+            self.assertContains(self.client.post(self.url, {"identity": identity.pk}), "already exists")
+            lab["key_names"] = [f"taco-{self.target.pk.hex[:12]}-{identity.pk:x}"]
+            self.assertContains(self.client.post(self.url, {"identity": identity.pk}), "already exists")
+            long_name = key_entry_name(self.target.pk, identity.pk, "A" * 150)
+            self.assertEqual(len(long_name), 35)
+            self.assertRegex(long_name, r"^taco-aaaaaaaaaaaaaaaaa-[0-9a-f]{12}$")
+            del lab["key_names"]
+            self.assertContains(self.client.post(self.url, {"identity": identity.pk}), "complete key names")
+
+            discover.reset_mock()
+            identity.enabled = False
+            identity.save(update_fields=["enabled"])
+            self.assertContains(self.client.post(self.url, {"identity": identity.pk}), "Select an enabled local user")
+            discover.assert_not_called()
+
+    def test_group_creation_requires_current_explicit_approval(self):
+        from pathlib import Path
+        from secrets import token_hex
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from credentials import psk
+        from credentials.models import PskEvent
+
+        staff = LocalGroup.objects.create(name="Staff")
+        identity = LocalIdentity.objects.create(username="test-user", display_name="Test User")
+        identity.groups.add(staff)
+        policy = self.policy("Lab access", priority=10, vlan=210, local_group=staff)
+        policy.allow_create = True
+        policy.prefix = "Lab"
+        policy.client_limit_mode = "specified"
+        policy.max_key_clients = 3
+        policy.save(update_fields=["allow_create", "prefix", "client_limit_mode", "max_key_clients"])
+        empty = {"profiles": [{"name": "Campus", "groups": []}]}
+        key_name = key_entry_name(self.target.pk, identity.pk, identity.username)
+        expected = {"profiles": [{"name": "Campus", "groups": [
+            {
+                "name": "Lab-001", "vlan": 210, "key_count": 1, "key_names": [key_name],
+                "key_client_limits": {key_name: {"mode": "specified", "maximum": 2}},
+            },
+        ]}]}
+        with TemporaryDirectory() as temporary:
+            key_file = Path(temporary, "key")
+            key_file.write_text(token_hex(32))
+            with (
+                self.settings(PSK_KEY_FILE=key_file),
+                patch("infrastructure.views.profile_request", return_value=empty) as discover,
+                patch("infrastructure.views.fortigate_access") as access,
+                patch("infrastructure.views.create_group_with_key") as create,
+            ):
+                access.return_value.__enter__.return_value = ("fixture", None)
+                psk.save(identity.pk, self.admin, "initial-passphrase", PskEvent.Action.MANUAL, 0)
+                proposal = self.client.post(self.url, {"identity": identity.pk})
+                self.assertContains(proposal, "Apply one group and key")
+                self.assertContains(proposal, "3 concurrent clients max")
+                self.assertNotContains(proposal, "initial-passphrase")
+                create.assert_not_called()
+
+                psk.save(identity.pk, self.admin, "changed-passphrase", PskEvent.Action.MANUAL, 1)
+                stale = self.client.post(self.url, {"approval": proposal.context["approval"]})
+                self.assertContains(stale, "proposed addition changed")
+                create.assert_not_called()
+
+                inherited = self.client.post(self.url, {"identity": identity.pk})
+                self.assertContains(inherited, "3 concurrent clients max · Deployment policy")
+                psk.save_constraints(identity.pk, self.admin, mode="specified", maximum=2, expected_revision=0)
+                outdated = self.client.post(self.url, {"approval": inherited.context["approval"]})
+                self.assertContains(outdated, "proposed addition changed")
+                create.assert_not_called()
+
+                fresh = self.client.post(self.url, {"identity": identity.pk})
+                self.assertContains(fresh, "2 concurrent clients max · Key override")
+                discover.side_effect = [empty, expected, expected]
+                applied = self.client.post(self.url, {"approval": fresh.context["approval"]})
+                self.assertRedirects(applied, self.url)
+                create.assert_called_once()
+                self.assertEqual(create.call_args.args[-1], "changed-passphrase")
+                self.assertEqual(create.call_args.args[-2].max_key_clients, 2)
+                replay = self.client.post(self.url, {"approval": fresh.context["approval"]})
+                self.assertContains(replay, "already exists")
+                self.assertEqual(create.call_count, 1)
+
+    def test_whole_policy_preview_accounts_for_capacity_and_existing_entries(self):
+        from unittest.mock import patch
+
+        staff = LocalGroup.objects.create(name="Staff")
+        blockers = LocalGroup.objects.create(name="Conflicting")
+        names = ("add-existing", "add-new", "over-capacity", "update", "unchanged", "disabled", "missing", "conflict")
+        users = {
+            name: LocalIdentity.objects.create(username=name, display_name=name, enabled=name != "disabled")
+            for name in names
+        }
+        staff.identities.add(*users.values())
+        blockers.identities.add(users["conflict"])
+        for name in names:
+            if name != "missing":
+                LocalPsk.objects.create(
+                    identity=users[name], ciphertext=b"demo-encrypted-value", key_fingerprint="demo",
+                    client_limit_mode="specified" if name == "update" else None,
+                    max_key_clients=2 if name == "update" else None,
+                )
+
+        policy = self.policy("Staff access", priority=10, vlan=210, local_group=staff)
+        policy.approved_groups = ["Existing"]
+        policy.allow_create = True
+        policy.prefix = "Staff"
+        policy.group_limit = 4
+        policy.group_headroom = 1
+        policy.max_profile_keys = 4
+        policy.save()
+        self.policy("Conflicting access", priority=10, vlan=217, local_group=blockers)
+        entries = [key_entry_name(self.target.pk, users[name].pk, name) for name in ("update", "unchanged")]
+        inventory = {"profiles": [{"name": "Campus", "groups": [{
+            "name": "Existing", "vlan": 210, "key_count": 2, "key_names": entries,
+            "key_client_limits": {entry: {"mode": "default", "maximum": 256} for entry in entries},
+        }]}]}
+        with patch("infrastructure.views.profile_request", return_value=inventory) as discover:
+            response = self.client.post(self.url, {"local_policy": policy.pk})
+        discover.assert_called_once_with(self.target, include_key_names=True)
+        plan = {change.person.identifier: change for change in response.context["policy_preview"]}
+        self.assertEqual(plan["add-existing"].group, "Existing")
+        self.assertEqual(plan["add-new"].group, "Staff-001")
+        self.assertEqual(plan["over-capacity"].action, "Blocked")
+        self.assertEqual(plan["update"].action, "Update")
+        self.assertTrue(plan["update"].override)
+        self.assertEqual(plan["unchanged"].action, "No change")
+        self.assertEqual(plan["disabled"].reason, "The local user is disabled.")
+        self.assertEqual(plan["missing"].reason, "The user needs a Wi-Fi key.")
+        self.assertEqual(plan["conflict"].reason, "Priority conflict.")
+        self.assertEqual(dict(response.context["policy_counts"]), {"Add": 2, "Update": 1, "No change": 1, "Blocked": 4})
+        self.assertNotContains(response, "demo-encrypted-value")
+        self.assertNotContains(response, 'name="approval"')
+
+        inventory["profiles"][0]["groups"][0]["key_names"] = None
+        with patch("infrastructure.views.profile_request", return_value=inventory):
+            response = self.client.post(self.url, {"local_policy": policy.pk})
+        self.assertContains(response, "did not return complete key names")
+        self.assertIsNone(response.context["policy_preview"])
+
+    def test_whole_remote_policy_plans_only_applied_members_with_keys(self):
+        from unittest.mock import patch
+
+        from credentials.models import RemotePsk
+
+        connection = DirectoryConnection.objects.create(name="Workspace")
+        queue_sync(self.admin, connection.source)
+        self.assertTrue(process_one(MockWorkspace(), source=connection.source))
+        snapshot = latest_success(connection.source)
+        group = RemoteUserGroup.objects.create(name="Remote Wi-Fi", connection=connection)
+        for name in ("alex", "casey"):
+            RemoteGroupMember.objects.create(group=group, identity=snapshot.identities.get(external_id=name))
+        for name in ("alex", "sam"):
+            RemotePsk.objects.create(
+                connection=connection, external_id=name, ciphertext=b"private-key-fixture", key_fingerprint="fixture",
+            )
+        policy = self.policy("Remote policy", priority=10, vlan=210, remote_group=group)
+        policy.allow_create = True
+        policy.prefix = "Remote"
+        policy.save(update_fields=["allow_create", "prefix"])
+        inventory = {"profiles": [{"name": "Campus", "groups": []}]}
+        with patch("infrastructure.views.profile_request", return_value=inventory) as discover:
+            response = self.client.post(self.url, {"policy": policy.pk})
+        discover.assert_called_once_with(self.target, include_key_names=True)
+        rows = {change.person.external_id: change for change in response.context["policy_preview"]}
+        self.assertEqual(set(rows), {"alex", "casey"})
+        self.assertEqual(rows["alex"].action, "Add")
+        self.assertEqual(rows["alex"].group, "Remote-001")
+        self.assertRegex(rows["alex"].entry, r"^taco-alex-[0-9a-f]{12}$")
+        self.assertEqual(rows["casey"].reason, "The user needs a Wi-Fi key.")
+        self.assertNotContains(response, "private-key-fixture")
+        self.assertNotContains(response, 'name="approval"')
+
+        retry, _ = queue_sync(self.admin, connection.source)
+        SyncRun.objects.filter(pk=retry.pk).update(status=SyncRun.Status.FAILED)
+        with patch("infrastructure.views.profile_request", return_value=inventory):
+            response = self.client.post(self.url, {"policy": policy.pk})
+        self.assertEqual(dict(response.context["policy_counts"])["Blocked"], 2)
+        self.assertContains(response, "Source needs a successful sync.")
+
+    def test_remote_group_apply_creates_all_approved_keys_and_blocks_replay(self):
+        from pathlib import Path
+        from secrets import token_hex
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from credentials import remote_psk
+
+        connection = DirectoryConnection.objects.create(name="Workspace")
+        queue_sync(self.admin, connection.source)
+        self.assertTrue(process_one(MockWorkspace(), source=connection.source))
+        snapshot = latest_success(connection.source)
+        group = RemoteUserGroup.objects.create(name="Remote Wi-Fi", connection=connection)
+        for identity in snapshot.identities.filter(external_id__in=["alex", "casey"]):
+            RemoteGroupMember.objects.create(group=group, identity=identity)
+        policy = self.policy("Remote policy", priority=10, vlan=210, remote_group=group)
+        policy.allow_create = True
+        policy.prefix = "Remote"
+        policy.save(update_fields=["allow_create", "prefix"])
+        empty = {"profiles": [{"name": "Campus", "groups": []}]}
+        with TemporaryDirectory() as temporary:
+            key_path = Path(temporary, "psk")
+            key_path.write_text(token_hex(32))
+            with (
+                self.settings(PSK_KEY_FILE=key_path),
+                patch("infrastructure.views.profile_request", return_value=empty) as discover,
+                patch("infrastructure.views.fortigate_access") as access,
+                patch("infrastructure.views.create_group_with_keys") as create,
+            ):
+                remote_psk.issue_missing(DirectoryConnection.objects.filter(pk=connection.pk), self.admin)
+                access.return_value.__enter__.return_value = ("fixture", None)
+                preview = self.client.post(self.url, {"policy": policy.pk})
+                self.assertContains(preview, "Apply remote additions")
+                stale = preview.context["remote_approval"]
+                remote_psk.save_constraints(connection.pk, "alex", self.admin, mode="specified", maximum=2, expected_revision=0)
+                rejected = self.client.post(self.url, {"remote_approval": stale})
+                self.assertContains(rejected, "proposal changed")
+                create.assert_not_called()
+                preview = self.client.post(self.url, {"policy": policy.pk})
+                self.assertContains(preview, "2 concurrent clients max")
+                self.assertContains(preview, "Key override")
+                entries = [change.entry for change in preview.context["policy_preview"]]
+                live = {"profiles": [{"name": "Campus", "groups": [{
+                    "name": "Remote-001", "vlan": 210, "key_names": entries, "key_count": 2,
+                    "key_client_limits": {
+                        change.entry: {"mode": "specified", "maximum": 2} if change.override
+                        else {"mode": "default", "maximum": 256}
+                        for change in preview.context["policy_preview"]
+                    },
+                }]}]}
+                discover.side_effect = [empty, live, live]
+                approval = {"remote_approval": preview.context["remote_approval"]}
+                self.assertRedirects(self.client.post(self.url, approval), f"{self.url}?policy={policy.pk}")
+                create.assert_called_once()
+                self.assertCountEqual([key[0] for key in create.call_args.args[-1]], entries)
+                self.assertCountEqual([key[2:] for key in create.call_args.args[-1]], [("specified", 2), ("default", None)])
+                self.assertContains(self.client.post(self.url, approval), "already applied")
+                create.assert_called_once()

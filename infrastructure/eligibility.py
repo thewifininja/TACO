@@ -1,8 +1,9 @@
 from dataclasses import dataclass, field
+from uuid import UUID
 
 from django.db.models import Exists, OuterRef
 
-from credentials.models import LocalPsk
+from credentials.models import LocalPsk, RemotePsk
 from directory.models import Identity, SyncRun
 
 
@@ -12,6 +13,15 @@ class Person:
     identifier: str
     source: str
     state: str
+    local_id: int | None = None
+    connection_id: UUID | None = None
+    external_id: str = ""
+
+    @property
+    def key_reference(self):
+        if self.local_id is not None:
+            return ("local", self.local_id)
+        return (str(self.connection_id), self.external_id)
 
 
 @dataclass
@@ -28,7 +38,9 @@ def remote_state(connection):
         return None
     return {
         person.external_id: person
-        for person in Identity.objects.filter(run=recent).only(
+        for person in Identity.objects.filter(run=recent).annotate(
+            has_psk=Exists(RemotePsk.objects.filter(connection=connection, external_id=OuterRef("external_id"))),
+        ).only(
             "external_id", "display_name", "email", "suspended",
         )
     }
@@ -43,7 +55,7 @@ def policy_people(policy, remote_states):
             state = "Local PSK available" if identity.has_psk else "Needs a PSK"
             if not identity.enabled:
                 state = "Local user disabled"
-            yield ("local", identity.pk), Person(identity.display_name, identity.username, "Local", state)
+            yield ("local", identity.pk), Person(identity.display_name, identity.username, "Local", state, local_id=identity.pk)
         return
 
     group = policy.remote_group
@@ -61,10 +73,11 @@ def policy_people(policy, remote_states):
         elif latest.suspended:
             state = "Remote user suspended or archived"
         else:
-            state = "Remote PSK issuance pending"
+            state = "Remote PSK available" if latest.has_psk else "Remote PSK issuance pending"
         person = latest or identity
         yield (connection.pk, identity.external_id), Person(
             person.display_name, person.email, connection.name, state,
+            connection_id=connection.pk, external_id=identity.external_id,
         )
 
 

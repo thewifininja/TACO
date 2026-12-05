@@ -1,5 +1,15 @@
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+
+
+MAX_KEY_CLIENTS = 65535
+
+
+class KeyClientLimit(models.TextChoices):
+    DEFAULT = "default", "Use profile default"
+    UNLIMITED = "unlimited", "Unlimited"
+    SPECIFIED = "specified", "Set a maximum"
 
 
 class LocalPsk(models.Model):
@@ -10,6 +20,29 @@ class LocalPsk(models.Model):
     key_fingerprint = models.CharField(max_length=64, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     revision = models.PositiveIntegerField(default=1)
+    client_limit_mode = models.CharField(max_length=9, choices=KeyClientLimit.choices, null=True, blank=True)
+    max_key_clients = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(MAX_KEY_CLIENTS)],
+    )
+    constraints_revision = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(client_limit_mode__isnull=True, max_key_clients__isnull=True)
+                    | models.Q(
+                        client_limit_mode__isnull=False, max_key_clients__isnull=True,
+                        client_limit_mode__in=[KeyClientLimit.DEFAULT, KeyClientLimit.UNLIMITED],
+                    )
+                    | models.Q(
+                        client_limit_mode__isnull=False, client_limit_mode=KeyClientLimit.SPECIFIED,
+                        max_key_clients__isnull=False, max_key_clients__range=(1, MAX_KEY_CLIENTS),
+                    )
+                ),
+                name="local_psk_valid_key_client_limit",
+            ),
+        ]
 
 
 class PskEvent(models.Model):
@@ -17,8 +50,60 @@ class PskEvent(models.Model):
         GENERATED = "generated", "Generated"
         MANUAL = "manual", "Entered manually"
         REVEALED = "revealed", "Revealed"
+        CONSTRAINT = "constraint", "Client limit updated"
 
     credential = models.ForeignKey(LocalPsk, on_delete=models.PROTECT, related_name="events")
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     action = models.CharField(choices=Action, max_length=10)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+
+class RemotePsk(models.Model):
+    connection = models.ForeignKey("directory.DirectoryConnection", on_delete=models.PROTECT)
+    external_id = models.CharField(max_length=255)
+    ciphertext = models.BinaryField(editable=False)
+    key_fingerprint = models.CharField(max_length=64, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    issued_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    revision = models.PositiveIntegerField(default=1)
+    client_limit_mode = models.CharField(max_length=9, choices=KeyClientLimit.choices, null=True, blank=True)
+    max_key_clients = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(MAX_KEY_CLIENTS)],
+    )
+    constraints_revision = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["connection", "external_id"], name="unique_remote_psk_identity"),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(client_limit_mode__isnull=True, max_key_clients__isnull=True)
+                    | models.Q(
+                        client_limit_mode__isnull=False, max_key_clients__isnull=True,
+                        client_limit_mode__in=[KeyClientLimit.DEFAULT, KeyClientLimit.UNLIMITED],
+                    )
+                    | models.Q(
+                        client_limit_mode__isnull=False, client_limit_mode=KeyClientLimit.SPECIFIED,
+                        max_key_clients__isnull=False, max_key_clients__range=(1, MAX_KEY_CLIENTS),
+                    )
+                ),
+                name="remote_psk_valid_key_client_limit",
+            ),
+        ]
+
+
+class RemotePskReveal(models.Model):
+    credential = models.ForeignKey(RemotePsk, on_delete=models.PROTECT)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+
+class RemotePskChange(models.Model):
+    credential = models.ForeignKey(RemotePsk, on_delete=models.PROTECT)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    action = models.CharField(max_length=10, choices=[
+        (PskEvent.Action.GENERATED, "Generated"),
+        (PskEvent.Action.MANUAL, "Entered manually"),
+        (PskEvent.Action.CONSTRAINT, "Client limit updated"),
+    ])
     occurred_at = models.DateTimeField(auto_now_add=True)

@@ -3,6 +3,7 @@ import json
 from django import forms
 from django.core import signing
 
+from credentials.models import MAX_KEY_CLIENTS, KeyClientLimit
 from directory.models import LocalGroup, RemoteUserGroup
 
 from .placement import ExistingGroup
@@ -89,7 +90,7 @@ class PlacementForm(forms.Form):
 
 POLICY_SETTINGS = (
     "vlan", "group_limit", "group_headroom", "max_profile_groups", "max_profile_keys",
-    "approved_groups", "allow_create", "prefix",
+    "approved_groups", "allow_create", "prefix", "client_limit_mode", "max_key_clients",
 )
 
 
@@ -103,7 +104,15 @@ class DeploymentPolicyForm(PlacementForm):
     user_group = forms.ChoiceField(label="TACO user group")
     priority = forms.IntegerField(
         label="Priority", min_value=1, max_value=10000, initial=100,
-        help_text="A lower number wins. Equal priorities block the user if policies overlap.",
+        help_text="Lower numbers win when policies overlap. Ties block deployment.",
+    )
+
+    client_limit_mode = forms.ChoiceField(
+        label="Concurrent clients per key", choices=KeyClientLimit.choices,
+        initial=KeyClientLimit.DEFAULT, required=False,
+    )
+    max_key_clients = forms.IntegerField(
+        label="Maximum concurrent clients", min_value=1, max_value=MAX_KEY_CLIENTS, required=False,
     )
 
     def __init__(self, *args, target, policy=None, **kwargs):
@@ -128,11 +137,10 @@ class DeploymentPolicyForm(PlacementForm):
             ]),
         ]
 
-    def sections(self):
-        return [
-            ("Who and where", [self[name] for name in ("name", "user_group", "priority", "vlan")]),
-            *super().sections(),
-        ]
+    def show_advanced(self):
+        fields = ("group_limit", "group_headroom", "max_profile_groups", "max_profile_keys",
+                  "approved_groups", "allow_create", "prefix")
+        return not self.initial.get("group_limit") or any(field in self.errors for field in fields)
 
     def clean_target_context(self):
         try:
@@ -147,6 +155,16 @@ class DeploymentPolicyForm(PlacementForm):
         data = forms.Form.clean(self)
         if self.errors:
             return data
+        if self.add_prefix("client_limit_mode") not in self.data:
+            data["client_limit_mode"] = self.initial.get("client_limit_mode", KeyClientLimit.DEFAULT)
+            data["max_key_clients"] = self.initial.get("max_key_clients")
+        else:
+            data["client_limit_mode"] = data["client_limit_mode"] or KeyClientLimit.DEFAULT
+        if data["client_limit_mode"] == KeyClientLimit.SPECIFIED:
+            if data["max_key_clients"] is None:
+                self.add_error("max_key_clients", "Enter the maximum number of clients for each key.")
+        else:
+            data["max_key_clients"] = None
         self.validate_limits(data)
         groups_by_name = {
             entry["name"]: entry for entry in (self.target_profile.get("groups") or ())

@@ -7,7 +7,9 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from .forms import PreviewForm
 from .models import SyncRun
+from .policy import evaluate
 from .providers import MockWorkspace
 from .sync import claim_sync, finish_sync, latest_success, process_one, queue_sync
 
@@ -33,11 +35,13 @@ class PilotWorkflowTests(TestCase):
         self.assertTrue(process_one(MockWorkspace()))
         return latest_success()
 
-    def preview(self, snapshot, **rule):
-        values = {"revision": snapshot.pk, "match_mode": "all", **rule}
-        return self.client.post(reverse("preview"), values)
+    def evaluate_rule(self, snapshot, **rule):
+        form = PreviewForm(snapshot, {"revision": snapshot.pk, "match_mode": "all", **rule})
+        self.assertTrue(form.is_valid(), form.errors)
+        values = {key: value for key, value in form.cleaned_data.items() if key != "revision"}
+        return evaluate(snapshot, **values)
 
-    def test_manual_sync_and_preview(self):
+    def test_manual_sync_and_rule_evaluation(self):
         source_url = f"{reverse('directory')}?source=builtin"
         response = self.client.get(source_url)
         self.assertContains(response, "Waiting for a directory snapshot")
@@ -47,16 +51,15 @@ class PilotWorkflowTests(TestCase):
         self.assertContains(response, "Last successful sync")
         self.assertEqual(snapshot.identities.count(), 5)
 
-        response = self.preview(
-            snapshot, group="wifi", org_unit="employees", include_descendants="on"
+        results = self.evaluate_rule(
+            snapshot, group="wifi", org_unit="employees", include_descendants=True,
         )
-        self.assertContains(response, "1 of 5 eligible")
-        self.assertContains(response, "Direct group membership + OU scope")
-        self.assertContains(response, "Workspace account suspended")
-        self.assertEqual(
-            [row.identity.external_id for row in response.context["results"] if row.eligible],
-            ["alex"],
-        )
+        eligible = [row for row in results if row.eligible]
+        self.assertEqual([row.identity.external_id for row in eligible], ["alex"])
+        self.assertEqual(eligible[0].reason, "Direct group membership + OU scope")
+        self.assertIn("Workspace account suspended", [row.reason for row in results])
+        self.assertNotContains(response, 'href="/policy/"')
+        self.assertEqual(self.client.get("/policy/").status_code, 404)
 
     def test_exact_ou_group_only_and_any(self):
         snapshot = self.import_directory()
@@ -70,8 +73,8 @@ class PilotWorkflowTests(TestCase):
         ]
         for rule, expected in cases:
             with self.subTest(rule=rule):
-                response = self.preview(snapshot, **rule)
-                actual = {row.identity.external_id for row in response.context["results"] if row.eligible}
+                results = self.evaluate_rule(snapshot, **rule)
+                actual = {row.identity.external_id for row in results if row.eligible}
                 self.assertEqual(actual, expected)
 
     def test_partial_import_rolls_back_and_preserves_previous_snapshot(self):
@@ -86,7 +89,7 @@ class PilotWorkflowTests(TestCase):
         self.assertFalse(failed.org_units.exists())
         self.assertFalse(failed.groups.exists())
         self.assertEqual(latest_success(), original)
-        self.assertContains(self.preview(original, group="wifi"), "2 of 5 eligible")
+        self.assertEqual(sum(row.eligible for row in self.evaluate_rule(original, group="wifi")), 2)
 
     def test_duplicate_requests_share_one_queued_run(self):
         self.client.post(reverse("sync"))
@@ -97,9 +100,11 @@ class PilotWorkflowTests(TestCase):
 
     def test_empty_rule_and_stale_snapshot_are_rejected(self):
         first = self.import_directory()
-        self.assertContains(self.preview(first), "Select a group")
-        self.import_directory()
-        self.assertContains(self.preview(first, group="wifi"), "The directory has changed")
+        empty = PreviewForm(first, {"revision": first.pk, "match_mode": "all"})
+        self.assertIn("Select a group", str(empty.non_field_errors()))
+        current = self.import_directory()
+        stale = PreviewForm(current, {"revision": first.pk, "match_mode": "all", "group": "wifi"})
+        self.assertIn("The directory has changed", str(stale.non_field_errors()))
 
     def test_operator_access_csrf_and_custom_admin_exclusion(self):
         self.assertNotIn("django.contrib.admin", settings.INSTALLED_APPS)
@@ -112,7 +117,7 @@ class PilotWorkflowTests(TestCase):
         guarded.force_login(self.operator)
         self.assertContains(guarded.post(reverse("sync")), "Access denied", status_code=403)
         self.client.force_login(self.other_user)
-        for path in ("directory", "preview"):
+        for path in ("directory", "local_preview"):
             self.assertEqual(self.client.get(reverse(path)).status_code, 403)
         self.assertEqual(self.client.post(reverse("sync")).status_code, 403)
         self.assertFalse(SyncRun.objects.exists())

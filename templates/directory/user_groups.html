@@ -5,22 +5,41 @@
   <div><h1>User Groups</h1><p class="muted">Define groups for local users and connected remote sources.</p></div>
   <a class="button primary" href="{% url 'group_add' %}">Add group</a>
 </header>
-<section class="card table-card">
-  <div class="table-scroll" tabindex="0" role="region" aria-label="User Groups">
+<section class="card table-card operator-list-card viewport-list">
+  {% url 'user_groups' as list_url %}
+  <div class="section-heading operator-list-toolbar">
+    {% include "components/list_search.html" with search_url=list_url search_field=filters.search %}
+    {% if has_filters or filters.errors %}<a class="button secondary" href="{{ list_url }}">Clear filters</a>{% endif %}
+  </div>
+  {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="User Groups">
     <table>
-      <thead><tr><th scope="col">Group</th><th scope="col">Type</th><th scope="col">Source</th><th scope="col">Membership</th></tr></thead>
+      <thead><tr>
+        <th scope="col" aria-label="Group">{% include "components/column_filter.html" with heading="Group" field=filters.name %}</th>
+        <th scope="col" aria-label="Type">{% include "components/column_filter.html" with heading="Type" field=filters.kind %}</th>
+        <th scope="col" aria-label="Source">{% include "components/column_filter.html" with heading="Source" field=filters.source_name %}</th>
+        <th scope="col" aria-label="Membership">{% include "components/column_filter.html" with heading="Membership" field=filters.membership align_end=True %}</th>
+        <th scope="col">Actions</th>
+      </tr></thead>
       <tbody>
       {% for group in local_groups %}
-        <tr><td><a class="table-link" href="{% url 'local_group_edit' group.pk %}">{{ group.name }}</a></td><td>Local</td><td>—</td><td>{{ group.member_count }} · Manual</td></tr>
+        <tr>
+          <td>{{ group.name }}</td><td>Local</td><td>—</td><td>{{ group.member_count }} · Manual</td>
+          <td>{% url 'local_group_edit' group.pk as edit_url %}
+            {% include "components/edit_link.html" with edit_label="Edit "|add:group.name %}</td>
+        </tr>
       {% endfor %}
       {% for group in remote_groups %}
-        <tr><td><a class="table-link" href="{% url 'remote_group_membership' group.pk %}">{{ group.name }}</a></td><td>Remote</td><td>{{ group.connection.name }} · {{ group.connection.get_provider_display }}</td><td>{% if group.rule %}{{ group.member_count }} applied{% else %}Mapping not configured{% endif %}</td></tr>
+        <tr><td><a class="table-link" href="{% url 'remote_group_membership' group.pk %}">{{ group.name }}</a></td><td>Remote</td><td>{{ group.connection.name }} · {{ group.connection.get_provider_display }}</td><td>{% if group.rule %}{{ group.member_count }} applied{% else %}Mapping not configured{% endif %}</td>
+          <td>{% url 'remote_group_edit' group.pk as edit_url %}
+            {% include "components/edit_link.html" with edit_label="Edit "|add:group.name %}</td></tr>
       {% endfor %}
       {% if not local_groups and not remote_groups %}
-        <tr><td colspan="4" class="muted">No user groups yet.</td></tr>
+        <tr><td colspan="5" class="muted">{% if has_filters %}No user groups match these filters.{% else %}No user groups yet.{% endif %}</td></tr>
       {% endif %}
       </tbody>
     </table>
   </div>
 </section>
+{% include "components/list_script.html" %}
 {% endblock %}

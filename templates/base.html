@@ -23,14 +23,11 @@
       <a href="{% url 'remote_users' %}" {% if request.resolver_match.url_name == 'remote_users' %}aria-current="page"{% endif %}>
         <span class="nav-icon local-icon" aria-hidden="true"></span> Remote Users
       </a>
-      <a href="{% url 'local_users' %}" {% if request.resolver_match.url_name == 'local_users' %}aria-current="page"{% endif %}>
+      <a href="{% url 'local_users' %}" {% if request.resolver_match.url_name == 'local_users' or request.resolver_match.url_name == 'local_preview' %}aria-current="page"{% endif %}>
         <span class="nav-icon local-icon" aria-hidden="true"></span> Local users
       </a>
       <a href="{% url 'user_groups' %}" {% if request.resolver_match.url_name == 'user_groups' or 'group_' in request.resolver_match.url_name %}aria-current="page"{% endif %}>
         <span class="nav-icon local-icon" aria-hidden="true"></span> User Groups
-      </a>
-      <a href="{% url 'preview' %}" {% if request.resolver_match.url_name == 'preview' or request.resolver_match.url_name == 'local_preview' %}aria-current="page"{% endif %}>
-        <span class="nav-icon policy-icon" aria-hidden="true"></span> Policy preview
       </a>
       <a href="{% url 'infrastructure' %}" {% if request.resolver_match.url_name == 'infrastructure' or request.resolver_match.url_name == 'placement_preview' or 'fortigate_' in request.resolver_match.url_name or 'deployment_policy_' in request.resolver_match.url_name %}aria-current="page"{% endif %}>
         <span class="nav-icon directory-icon" aria-hidden="true"></span> Infrastructure

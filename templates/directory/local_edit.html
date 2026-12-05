@@ -1,8 +1,11 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} · TACO{% endblock %}
 {% block content %}
-<header class="page-heading"><h1>{{ title }}</h1></header>
-<form class="card editor stack" method="post">
+<header class="page-heading">
+  <div><h1>{{ title }}</h1>{% if identity %}<p class="muted">{{ identity.username }}</p>{% endif %}</div>
+  {% if show_psk_editor %}<a class="button secondary" href="#wifi-psk">Wi-Fi PSK</a>{% endif %}
+</header>
+<form class="card editor stack" method="post" action="{% if identity %}{% url 'local_user_edit' identity.pk %}{% else %}{% url 'local_user_new' %}{% endif %}">
   {% csrf_token %}
   {{ form.non_field_errors }}
   {% for field in form %}
@@ -31,7 +34,7 @@
     </div>
     <div class="inline-psk-options inline-psk-manual">
       <div>
-        {{ manual_form.key.label_tag }}{{ manual_form.key }}{{ manual_form.key.errors }}
+        {{ manual_key_form.key.label_tag }}{{ manual_key_form.key }}{{ manual_key_form.key.errors }}
         <p class="muted">Use 8–63 printable ASCII characters or exactly 64 hexadecimal digits.</p>
       </div>
     </div>
@@ -42,4 +45,7 @@
     <a class="button secondary" href="{% url 'local_users' %}">Cancel</a>
   </div>
 </form>
+{% if show_psk_editor %}
+{% include "credentials/local_psk.html" %}
+{% endif %}
 {% endblock %}

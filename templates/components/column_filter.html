@@ -1,0 +1,23 @@
+<div class="column-heading">
+  {{ heading }}
+  <details class="column-filter{% if align_end %} column-filter-end{% endif %}">
+    <summary{% if field.value %} class="filter-active"{% endif %} title="{{ field.label }}"
+             aria-label="{{ field.label }}{% if field.value %} (active){% endif %}">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+           stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2.5 3.5h11l-4 4.75v3.5l-3 1v-4.5z"/>
+      </svg>
+    </summary>
+    <div class="column-filter-menu" role="group" aria-label="{{ field.label }}">
+      {% if field.field.widget.input_type == "radio" %}
+        {% for option in field %}
+        <label for="{{ option.id_for_label }}">{{ option.tag }} {{ option.choice_label }}</label>
+        {% endfor %}
+        <noscript><button class="button secondary" form="operator-list-filters" type="submit">Apply</button></noscript>
+      {% else %}
+        {{ field }}
+        <button class="button secondary" form="operator-list-filters" type="submit">Apply</button>
+      {% endif %}
+    </div>
+  </details>
+</div>

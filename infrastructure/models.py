@@ -1,7 +1,10 @@
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+
+from credentials.models import MAX_KEY_CLIENTS, KeyClientLimit
 
 
 class FortiGate(models.Model):
@@ -44,11 +47,25 @@ class DeploymentPolicy(models.Model):
     approved_groups = models.JSONField(default=list)
     allow_create = models.BooleanField(default=False)
     prefix = models.CharField(max_length=27, blank=True)
+    client_limit_mode = models.CharField(max_length=9, choices=KeyClientLimit.choices, default=KeyClientLimit.DEFAULT)
+    max_key_clients = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(MAX_KEY_CLIENTS)],
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["name", "pk"]
         constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(client_limit_mode__in=[KeyClientLimit.DEFAULT, KeyClientLimit.UNLIMITED], max_key_clients__isnull=True)
+                    | models.Q(
+                        client_limit_mode=KeyClientLimit.SPECIFIED, max_key_clients__isnull=False,
+                        max_key_clients__range=(1, MAX_KEY_CLIENTS),
+                    )
+                ),
+                name="deployment_policy_valid_key_client_limit",
+            ),
             models.CheckConstraint(
                 condition=(
                     models.Q(local_group__isnull=False, remote_group__isnull=True)

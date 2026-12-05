@@ -11,7 +11,7 @@ docker compose build web
 docker compose up -d --no-build --wait
 ```
 
-Open [TACO on localhost](http://localhost:8000). On first startup, TACO prompts for an administrator username and password. Complete setup on the deployment host with the default loopback binding before enabling an HTTPS proxy or changing the bind address. Once the account is created, TACO signs you in and closes the setup screen permanently for this database. From **Remote User Sources**, open the sample source and select **Sync directory**. Refresh the status, then open **Remote Users** or **Policy preview**. Select the sample source to use mock data. Select `wifi-eligible@example.test` and `/Employees`, select **Include child OUs**, and match all selected conditions. The mock data should show Alex Rivera as the one eligible identity.
+Open [TACO on localhost](http://localhost:8000). On first startup, TACO prompts for an administrator username and password. Complete setup on the deployment host with the default loopback binding before enabling an HTTPS proxy or changing the bind address. Once the account is created, TACO signs you in and closes the setup screen permanently for this database. From **Remote User Sources**, open the sample source and select **Sync directory**. Refresh the status, then select **View synced users**. The sample snapshot contains five identities. Use **User Groups** to preview a remote group mapping, or **Infrastructure → Deployment policies** to preview a PSK sync.
 
 | Mapping | Default |
 |---|---|
@@ -25,7 +25,9 @@ Keep the pilot on a trusted host. If using an HTTPS reverse proxy on that host, 
 
 ## Manage local users
 
-Open **User Groups → Add group → Local** if you want a group-scoped preview. Then open **Local users** and add a user with a username and display name, optionally enter their email, and choose their groups. Select a user in the list to edit their details, change membership, or clear **Enabled**. Use **Preview access** to check all local users or one local group. Disabled users remain visible and are always ineligible.
+Open **User Groups → Add group → Local** if you want a group-scoped preview. Then open **Local users** and add a user with a username and display name, optionally enter their email, and choose their groups. Select **Edit** on a user’s row to edit their details, change membership, or clear **Enabled**. Use **Preview access** to check all local users or one local group. Disabled users remain visible and are always ineligible.
+
+Search by name, username, email, or group from the search bar. Use the funnel icons to filter individual columns. The table scrolls independently and keeps its headers visible. Select rows, or select all displayed results from the header, then choose **Bulk edit**. You can enable or disable the selection, add or remove local group memberships, or generate individual Wi-Fi keys as an administrator. Bulk key generation skips disabled users and keeps existing keys unless you select **Replace existing keys too**.
 
 Local users are network identities. TACO operator sign-in uses separate administrator accounts. Local identities and groups work alongside the synced directory, and a Google sync leaves records in the local manager intact.
 
@@ -38,11 +40,11 @@ For a complete offline rehearsal, choose **Add source → Sample directory**, sy
 
 ## Generate and view Wi-Fi PSKs
 
-When adding a user, administrators can choose **No key yet**, **Generate a key**, or **Custom key**. The form shows the fields for the selected option. Either key option saves the user and key together. TACO opens the PSK page after saving. For an existing user, open their **Wi-Fi PSK** entry in **Local users**. Choose **Generate PSK** with a minimum and maximum length between 8 and 63. Every selected character set contributes at least one character, and only selected sets are used. Set equal bounds for a fixed length. **Save manual PSK** accepts 8–63 printable ASCII characters or exactly 64 hexadecimal digits.
+When adding a user, administrators can choose **No key yet**, **Generate a key**, or **Custom key**. The form shows the fields for the selected option. Either key option saves the user and key together. TACO opens the **Wi-Fi PSK** section of the user editor after saving. For an existing user, select **Edit** on their row and open **Wi-Fi PSK**. Choose **Generate PSK** with a minimum and maximum length between 8 and 63. Every selected character set contributes at least one character, and only selected sets are used. Set equal bounds for a fixed length. **Save manual PSK** accepts 8–63 printable ASCII characters or exactly 64 hexadecimal digits.
 
 **Common words** is another generation style. It draws independently from TACO’s reviewed neutral-word list. Choose 3–8 words and a dash, dot, underscore, or space as the separator. The default is 7 words with dashes. The word length and count keep the passphrase within the WPA2 limit.
 
-In **Local users**, use the visibility toggle beside the masked PSK to reveal or mask it in place. Use **Manage** for replacement and key activity. To replace a key, use one of the visible forms under **Change PSK** and confirm the replacement. Replacing a key in TACO leaves the controller unchanged until you provision the replacement. Key changes and reveals require an administrator and appear in **Key activity** with the operator, time, and action.
+In **Local users**, use the visibility toggle beside the masked PSK to reveal or mask it in place. Open **Edit → Wi-Fi PSK** for replacement and key activity. To replace a key, use one of the visible forms under **Change PSK** and confirm the replacement. Replacing a key in TACO leaves the controller unchanged until you provision the replacement. Key changes and reveals require an administrator and appear in **Key activity** with the operator, time, and action.
 
 TACO stores the passphrase encrypted. The web container reads its encryption key from `secrets/psk_key`. On upgrade from a release that predates PSKs, run `./scripts/init-secrets.sh` before starting Compose. Back up the PSK key separately from the database backup. If it is lost, restore the original key before starting the stack or trying to generate more credentials. A replacement cannot decrypt existing PSKs.
 
@@ -70,6 +72,12 @@ Sync is customer-wide and fetches direct membership for every imported group. La
 Existing deployments can still use the environment-configured Google source and `compose.google.yaml`. Its history is shown under **Google Workspace (deployment)**. Connections created in the UI have their own histories.
 
 
+### Generate keys for remote users
+
+Under **Remote User Sources → Edit connection → Wi-Fi PSK generation**, choose characters with length and character sets, or common words with a word count and separator. These settings apply to new keys for that source.
+
+As a TACO administrator, open **Remote Users** and select **Generate missing PSKs**. With a named Google Workspace source selected, the action covers that source. With no source selected, it covers all named Google Workspace sources. Each enabled source must have a successful latest sync. Generation covers active users across all pages and preserves any key they already have. Use the visibility toggle to reveal a key. Choose the pencil next to an active remote user’s key to regenerate it or enter a manual PSK. The generation form starts with the source’s settings. Replacing an existing key requires confirmation. The same editor lets you override the deployment policy’s concurrent-client limit for that key. Edits and reveals are audited.
+
 ## Set up a FortiGate
 
 1. Open **Infrastructure → Add FortiGate**. Enter the management FQDN or IP, optional port, VDOM, and REST API token. Paste a PEM CA certificate for private trust if needed. By default, the FortiGate certificate must match the management address. For a specific connection, **Skip certificate validation** keeps HTTPS and turns off server identity verification. Re-scan after changing the setting. Only TACO administrators can manage live destinations.
@@ -87,6 +95,22 @@ Policies are bound to the original management address, VDOM, and profile. They s
 ### Preview policy matches
 
 Set a **Priority** on each policy. Lower numbers win among policies for the same profile, and equal top priorities produce a conflict for overlapping users. From **Deployment policies**, choose **Preview PSK sync**. The results show each user once per identity source, their matched policies, the selected VLAN, and whether a local PSK is available. A remote source with a failed or pending sync is flagged. This preview changes no credentials or FortiGate settings.
+
+### Preview a whole deployment policy
+
+From **Preview PSK sync**, select a local or remote deployment policy and choose **Preview whole policy**. For a remote policy, first apply the source mapping under **User Groups**. Only applied members with a stored key and a current successful sync qualify. TACO reads live inventory, resolves overlapping policies, and allocates available slots across the selected policy’s eligible users. Each row shows the proposed action, destination, and effective key limit. A matching key name is evidence for review. The preview compares the VLAN and client limit and never reads the local passphrase or changes FortiGate.
+
+### Apply a new remote MPSK group
+
+When every row in a remote policy preview is an addition to the same new group, **Apply remote additions** creates that group with all approved keys in one request. TACO checks the policy, sync, key revisions, and live inventory again before applying. Afterward it reads back the group, VLAN, entries, and per-key client limits. Run the preview again to verify the result. Updates to existing groups and key removal are separate workflows.
+
+### Check one local key for the FortiGate lab
+
+Use a lab SSID with an existing MPSK profile. In the deployment policy for your test user’s local group, set the test VLAN. Under **Advanced placement**, enter the capacity limits and allow proposed group creation with a prefix. Open **Preview PSK sync** and choose **Check FortiGate** on the row for an enabled local user with a stored key and a winning policy. The check reads live inventory and shows the proposed group, VLAN, and entry name. New entry names include a shortened local username and a suffix tied to the TACO user and FortiGate.
+
+In the deployment policy’s **Wi-Fi key constraints** section, choose **Use profile default**, **Unlimited**, or **Set a maximum**. A custom limit allows 1–65,535 concurrent clients per key. The setting applies to keys created from the policy and appears in the approval preview. To make an exception, open the user’s **Wi-Fi PSK → Wi-Fi key constraints** and save a per-key limit. Choose **Inherit deployment policy** to clear the exception. TACO uses the effective value when creating the FortiGate entry.
+
+For a proposed new group, choose **Apply one group and key** to approve the change. Approval expires after ten minutes and TACO checks the policy, credential revision, and live inventory again before sending one group creation request to FortiGate. TACO confirms the group, VLAN, and key entry by reading the inventory back. Verify a test client joins the intended SSID and lands on the assigned VLAN. Adding keys to an existing group, rotation, and revocation are outside this lab flow.
 
 ## Offline FortiGate discovery and placement
 

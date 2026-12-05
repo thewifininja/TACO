@@ -5,7 +5,47 @@
   <div><h1>PSK sync preview</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p></div>
   <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Back to policies</a>
 </header>
-<p class="notice">Preview only. An available PSK is stored in TACO. FortiGate deployment is still pending.</p>
+{% if policies %}
+<form method="post" class="card editor stack">
+  {% csrf_token %}
+  <div>
+    <label for="sync-policy">Deployment policy</label>
+    <select id="sync-policy" name="policy" required>
+      <option value="">Choose a policy</option>
+      {% for policy in policies %}
+      <option value="{{ policy.pk }}"{% if policy == selected_policy %} selected{% endif %}>{{ policy.name }} · {{ policy.group_label }} · VLAN {{ policy.vlan }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div><button class="button primary" type="submit">Preview whole policy</button></div>
+</form>
+{% endif %}
+{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+{% if addition %}
+<section class="card editor stack">
+  <h2>Proposed key addition</h2>
+  <dl>
+    <dt>User</dt><dd>{{ checked_user.person.name }}</dd>
+    <dt>MPSK group</dt><dd>{{ addition.group }}</dd>
+    <dt>VLAN</dt><dd>{{ addition.vlan }}</dd>
+    <dt>Entry name</dt><dd><code>{{ addition.entry }}</code></dd>
+    <dt>Per-key client limit</dt>
+    <dd>{{ addition.client_limit_label }} · {% if addition.constraints_override %}Key override{% else %}Deployment policy{% endif %}</dd>
+  </dl>
+  {% if approval %}
+  <p>Create this MPSK group and add this user’s existing key.</p>
+  <form method="post">
+    {% csrf_token %}
+    <button class="button primary" name="approval" value="{{ approval }}">Apply one group and key</button>
+  </form>
+  {% else %}
+  <p class="muted">The proposed group already exists. This lab apply flow creates one new group with one key.</p>
+  {% endif %}
+</section>
+{% endif %}
+{% if policy_preview is not None %}
+{% include "infrastructure/policy_preview.html" %}
+{% else %}
 {% if counts %}
 <dl class="metrics card stacked-card">
   {% for status, count in counts %}
@@ -17,7 +57,7 @@
   <div class="section-heading"><h2>Matched users <span class="muted">({{ page.paginator.count }})</span></h2></div>
   <div class="table-scroll" tabindex="0" role="region" aria-label="PSK sync preview">
     <table>
-      <thead><tr><th scope="col">User</th><th scope="col">Source</th><th scope="col">Matched policies</th><th scope="col">Selected policy</th><th scope="col">Status</th></tr></thead>
+      <thead><tr><th scope="col">User</th><th scope="col">Source</th><th scope="col">Matched policies</th><th scope="col">Selected policy</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
       <tbody>
       {% for row in page %}
       <tr>
@@ -26,9 +66,17 @@
         <td>{% for policy in row.matches %}{{ policy.name }} · {{ policy.priority }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</td>
         <td>{% if row.winner %}{{ row.winner.name }} · VLAN {{ row.winner.vlan }}{% else %}—{% endif %}</td>
         <td>{{ row.status }}</td>
+        <td>
+          {% if row.status == "Local PSK available" %}
+          <form method="post">
+            {% csrf_token %}
+            <button class="button secondary row-action" name="identity" value="{{ row.person.local_id }}">Check FortiGate</button>
+          </form>
+          {% endif %}
+        </td>
       </tr>
       {% empty %}
-      <tr><td colspan="5" class="muted">No users match the saved policies for this profile.</td></tr>
+      <tr><td colspan="6" class="muted">No users match the saved policies for this profile.</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -41,4 +89,5 @@
   </div>
   {% endif %}
 </section>
+{% endif %}
 {% endblock %}

@@ -4,6 +4,7 @@ import string
 from django import forms
 
 from . import psk
+from .models import MAX_KEY_CLIENTS, KeyClientLimit
 
 
 CHARACTER_SETS = {
@@ -73,6 +74,11 @@ class PskGenerationSettingsForm(forms.Form):
                 else:
                     self.data[key] = default
 
+    @classmethod
+    def from_saved(cls, settings):
+        defaults = {name: field.initial for name, field in cls.base_fields.items()}
+        return cls({**defaults, **settings})
+
     def clean(self):
         data = super().clean()
         minimum, maximum = data.get("minimum"), data.get("maximum")
@@ -112,3 +118,29 @@ class ManualKeySettingsForm(forms.Form):
 
 class ManualPskForm(PskForm, ManualKeySettingsForm):
     field_order = ["revision", "key", "confirm_replace"]
+
+
+class KeyConstraintsForm(forms.Form):
+    revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+    client_limit_mode = forms.ChoiceField(
+        label="Concurrent clients per key", choices=[("inherit", "Inherit deployment policy"), *KeyClientLimit.choices],
+    )
+    max_key_clients = forms.IntegerField(
+        label="Maximum concurrent clients", min_value=1, max_value=MAX_KEY_CLIENTS, required=False,
+    )
+
+    def __init__(self, credential, *args, **kwargs):
+        super().__init__(*args, initial={
+            "revision": credential.constraints_revision,
+            "client_limit_mode": credential.client_limit_mode or "inherit",
+            "max_key_clients": credential.max_key_clients,
+        }, **kwargs)
+
+    def clean(self):
+        data = super().clean()
+        mode = data.get("client_limit_mode")
+        if mode == KeyClientLimit.SPECIFIED and "max_key_clients" in data and data["max_key_clients"] is None:
+            self.add_error("max_key_clients", "Enter the maximum number of clients for this key.")
+        elif mode != KeyClientLimit.SPECIFIED:
+            data["max_key_clients"] = None
+        return data

@@ -136,6 +136,7 @@ class DirectoryConnection(models.Model):
     customer_id = models.CharField(max_length=24)
     subject = models.EmailField()
     encrypted_key = models.BinaryField(editable=False)
+    psk_generation_settings = models.JSONField(default=dict, blank=True)
     enabled = models.BooleanField(default=True)
 
     class Meta:

@@ -2,12 +2,13 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
+from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
 
 from .group_forms import GroupTypeForm, LocalGroupForm, RemoteMembershipRuleForm, RemoteUserGroupForm
@@ -24,11 +25,39 @@ from .models import DirectoryConnection, LocalGroup, RemoteGroupRule, RemoteUser
 @require_safe
 def user_groups(request):
     require_operator(request)
+    filters = OperatorListFilter(request.GET, placeholder="Search groups and sources", columns=[
+        ("name", "Filter by group name", None),
+        ("kind", "Filter by group type", [("", "All types"), ("local", "Local"), ("remote", "Remote")]),
+        ("source_name", "Filter by source name", None),
+        ("membership", "Filter by membership", [
+            ("", "All memberships"), ("manual", "Manual"), ("mapped", "Mapped"), ("unmapped", "Mapping not configured"),
+        ]),
+    ])
+    context = filters.table_context()
+    values = filters.cleaned_data
+    local = LocalGroup.objects.annotate(member_count=Count("identities"))
+    remote = RemoteUserGroup.objects.select_related("connection", "rule").defer("connection__encrypted_key").annotate(
+        member_count=Count("members"),
+    )
+    if search := values.get("search"):
+        local = local.filter(name__icontains=search)
+        remote = remote.filter(Q(name__icontains=search) | Q(connection__name__icontains=search))
+    if name := values.get("name"):
+        local = local.filter(name__icontains=name)
+        remote = remote.filter(name__icontains=name)
+    if source := values.get("source_name"):
+        local = local.none()
+        remote = remote.filter(connection__name__icontains=source)
+    kind = values.get("kind")
+    membership = values.get("membership")
+    if kind == "remote" or membership in {"mapped", "unmapped"}:
+        local = local.none()
+    if kind == "local" or membership == "manual":
+        remote = remote.none()
+    if membership in {"mapped", "unmapped"}:
+        remote = remote.filter(rule__isnull=membership == "unmapped")
     return render(request, "directory/user_groups.html", {
-        "local_groups": LocalGroup.objects.annotate(member_count=Count("identities")),
-        "remote_groups": RemoteUserGroup.objects.select_related("connection", "rule").defer("connection__encrypted_key").annotate(
-            member_count=Count("members"),
-        ),
+        **context, "local_groups": list(local), "remote_groups": list(remote),
     })
 
 

@@ -21,6 +21,16 @@
       </div>
       {% endif %}
     {% endfor %}
+    {% if generate_form %}
+    <details class="policy-advanced"{% if generate_form.errors %} open{% endif %}>
+      <summary>Wi-Fi PSK generation</summary>
+      <div class="stack policy-advanced-content">
+        <p class="muted">These settings apply when generating missing keys for this source.</p>
+        {{ generate_form.non_field_errors }}
+        {% include "credentials/generation_options.html" %}
+      </div>
+    </details>
+    {% endif %}
     <div class="actions">
       <button type="submit" class="button primary">Save connection</button>
       <a class="button secondary" href="{{ cancel_url }}">Cancel</a>

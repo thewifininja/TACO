@@ -17,7 +17,7 @@ class FortiGateDiscoveryTests(SimpleTestCase):
             "status": "success", "version": "v7.example",
             "results": [{"name": "Campus", "mpsk-group": [
                 {"name": "Staff", "vlan-type": "fixed-vlan", "vlan-id": 911,
-                 "mpsk-key": [{"passphrase": "sample-secret-value"}]},
+                 "mpsk-key": [{"name": "existing-key", "passphrase": "sample-secret-value"}]},
                 {"name": "Students", "vlan-type": "fixed-vlan", "vlan-id": 912},
             ]}],
         }
@@ -39,6 +39,39 @@ class FortiGateDiscoveryTests(SimpleTestCase):
         self.assertEqual(groups[0], {"name": "Staff", "vlan": 911, "key_count": 1})
         self.assertIsNone(groups[1]["key_count"])
         self.assertNotIn("sample-secret-value", json.dumps(result))
+
+    def test_create_group_with_key_posts_to_the_child_collection(self):
+        from .fortigate import create_group_with_key
+        from .provisioning import KeyAddition
+
+        addition = KeyAddition(group="Lab-001", entry="test-key", vlan=210, create_group=True)
+        with patch("infrastructure.fortigate.request_mpsk_json", return_value={"status": "success"}) as request:
+            create_group_with_key("https://gate.example.test", "root", "token", None, "Lab Profile", addition, "test-psk")
+        self.assertEqual(request.call_args.args[-1], "/api/v2/cmdb/wireless-controller/mpsk-profile/Lab%20Profile/mpsk-group")
+        data = request.call_args.kwargs["data"]
+        self.assertEqual(data["vlan-id"], 210)
+        self.assertEqual(data["mpsk-key"][0]["name"], "test-key")
+        self.assertNotIn("concurrent-client-limit-type", data["mpsk-key"][0])
+        for mode, maximum in [("unlimited", None), ("specified", 3)]:
+            with self.subTest(mode=mode):
+                constrained = KeyAddition("Lab-001", "test-key", 210, True, mode, maximum)
+                with patch("infrastructure.fortigate.request_mpsk_json", return_value={"status": "success"}) as request:
+                    create_group_with_key(
+                        "https://gate.example.test", "root", "token", None, "Lab Profile", constrained, "test-psk",
+                    )
+                key = request.call_args.kwargs["data"]["mpsk-key"][0]
+                self.assertEqual(key["concurrent-client-limit-type"], mode)
+                self.assertEqual(key.get("concurrent-clients"), maximum)
+
+    def test_key_check_inventory_exposes_only_key_names(self):
+        payload = {"status": "success", "results": [{
+            "name": "Campus", "mpsk-group": [{
+                "name": "Lab", "mpsk-key": [{"name": "existing-key", "passphrase": "example-secret"}],
+            }],
+        }]}
+        summary = summarize_profiles(payload, include_key_names=True)
+        self.assertEqual(summary["profiles"][0]["groups"][0]["key_names"], ["existing-key"])
+        self.assertNotIn("example-secret", json.dumps(summary))
 
     def test_skip_certificate_validation_is_opt_in_for_get_and_post(self):
         from .fortigate import request_profiles
@@ -147,6 +180,21 @@ class FortiGateOnboardingTests(TestCase):
         admin = get_user_model().objects.create_user("admin", is_staff=True, is_superuser=True)
         self.client.force_login(admin)
 
+    def test_fortigate_list_combines_search_and_column_filters(self):
+        from .models import FortiGate
+
+        campus = FortiGate.objects.create(
+            name="Campus", origin="https://campus.example.test", vdom="guest",
+            profile="Visitors", encrypted_token=b"fixture",
+        )
+        FortiGate.objects.create(
+            name="Library", origin="https://library.example.test", vdom="root",
+            profile="Visitors", encrypted_token=b"fixture",
+        )
+        response = self.client.get(reverse("infrastructure"), {"search": "Visitors", "vdom": "guest"})
+        self.assertEqual(response.context["targets"], [campus])
+        self.assertContains(response, 'aria-label="Filter by VDOM (active)"')
+
     def save_connection(self):
         from .models import FortiGate
 
@@ -252,7 +300,9 @@ class FortiGateOnboardingTests(TestCase):
         target.save()
         students = LocalGroup.objects.create(name="Students")
         url = reverse("deployment_policy_new", args=[target.pk])
-        context = self.client.get(url).context["form"].initial["target_context"]
+        new_page = self.client.get(url)
+        self.assertTrue(new_page.context["form"].show_advanced())
+        context = new_page.context["form"].initial["target_context"]
         data = {
             "name": "Student access", "user_group": f"local:{students.pk}", "vlan": 912, "priority": 10,
             "target_context": context, "group_limit": 4096, "group_headroom": 96,
@@ -261,6 +311,7 @@ class FortiGateOnboardingTests(TestCase):
         }
         response = self.client.post(url, {**data, "approved_groups": ["Staff"]})
         self.assertContains(response, "Choose groups on the policy VLAN.")
+        self.assertTrue(response.context["form"].show_advanced())
         self.assertFalse(DeploymentPolicy.objects.exists())
 
         response = self.client.post(url, data)
@@ -274,9 +325,31 @@ class FortiGateOnboardingTests(TestCase):
         self.assertNotIn("requested", preview.context["form"].initial)
 
         edit_url = reverse("deployment_policy_edit", args=[target.pk, policy.pk])
+        self.assertFalse(self.client.get(edit_url).context["form"].show_advanced())
+        invalid = self.client.post(edit_url, {**data, "group_limit": 0})
+        self.assertTrue(invalid.context["form"].show_advanced())
         self.assertRedirects(self.client.post(edit_url, {**data, "group_limit": 3500}), policies_url)
         policy.refresh_from_db()
         self.assertEqual(policy.group_limit, 3500)
+        self.assertEqual(policy.client_limit_mode, "default")
+        self.assertIsNone(policy.max_key_clients)
+        self.assertContains(
+            self.client.post(edit_url, {**data, "client_limit_mode": "specified"}),
+            "Enter the maximum number of clients for each key.",
+        )
+        self.assertRedirects(
+            self.client.post(edit_url, {**data, "client_limit_mode": "specified", "max_key_clients": 3}), policies_url,
+        )
+        policy.refresh_from_db()
+        self.assertEqual((policy.client_limit_mode, policy.max_key_clients), ("specified", 3))
+        self.assertRedirects(self.client.post(edit_url, data), policies_url)
+        policy.refresh_from_db()
+        self.assertEqual((policy.client_limit_mode, policy.max_key_clients), ("specified", 3))
+        self.assertRedirects(
+            self.client.post(edit_url, {**data, "client_limit_mode": "unlimited", "max_key_clients": 3}), policies_url,
+        )
+        policy.refresh_from_db()
+        self.assertEqual((policy.client_limit_mode, policy.max_key_clients), ("unlimited", None))
 
         target.inventory["profiles"][0]["groups"] = []
         target.save(update_fields=["inventory"])

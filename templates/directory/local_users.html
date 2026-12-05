@@ -9,17 +9,43 @@
     <a class="button primary" href="{% url 'local_user_new' %}">Add user</a>
   </div>
 </header>
-<section class="card table-card stacked-card">
-  <div class="section-heading"><h2>Users</h2></div>
-  {% if identities %}
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Local users">
+<section class="card table-card operator-list-card viewport-list local-users-card">
+  <div class="section-heading operator-list-toolbar">
+    {% url 'local_users' as list_url %}
+    {% include "components/list_search.html" with search_url=list_url search_field=filters.search %}
+    <div class="actions">
+      <p class="muted">{{ identities|length }} {% if identities|length == 1 %}user{% else %}users{% endif %}</p>
+      {% if has_filters or filters.errors %}<a class="button secondary" href="{% url 'local_users' %}">Clear filters</a>{% endif %}
+      {% if identities %}
+      <form id="local-user-selection" method="post" action="{% url 'local_user_bulk_edit' %}">
+        {% csrf_token %}
+        <button class="button secondary" name="action" value="review">Bulk edit</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% if filters.errors %}<p class="notice" role="alert">Check the selected filters. {{ filters.errors }}</p>{% endif %}
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Local users">
     <table aria-label="Local users">
-      <thead><tr><th scope="col">User</th><th scope="col">Groups</th><th scope="col">Status</th>{% if user.is_superuser %}<th scope="col">Wi-Fi PSK</th>{% endif %}</tr></thead>
+      <thead><tr>
+        <th scope="col" aria-label="Selection">
+          {% if identities %}<input type="checkbox" aria-label="Select all displayed users" data-select-all hidden>{% endif %}
+        </th>
+        <th scope="col" aria-label="User">{% include "components/column_filter.html" with heading="User" field=filters.email %}</th>
+        <th scope="col" aria-label="Groups">{% include "components/column_filter.html" with heading="Groups" field=filters.group %}</th>
+        <th scope="col" aria-label="Status">{% include "components/column_filter.html" with heading="Status" field=filters.status %}</th>
+        {% if user.is_superuser %}
+        <th scope="col" aria-label="Wi-Fi PSK">{% include "components/column_filter.html" with heading="Wi-Fi PSK" field=filters.psk align_end=True %}</th>
+        {% endif %}
+        <th scope="col">Actions</th>
+      </tr></thead>
       <tbody>
         {% for identity in identities %}
         <tr>
+          <td><input type="checkbox" name="users" value="{{ identity.pk }}" form="local-user-selection"
+                     aria-label="Select {{ identity.display_name }} ({{ identity.username }})"></td>
           <td>
-            <strong><a class="table-link" href="{% url 'local_user_edit' identity.pk %}">{{ identity.display_name }}</a></strong>
+            <strong>{{ identity.display_name }}</strong>
             <div class="muted">{{ identity.username }}{% if identity.email %} · {{ identity.email }}{% endif %}</div>
           </td>
           <td>{% for group in identity.groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
@@ -27,34 +53,29 @@
           {% if user.is_superuser %}
           <td>
             {% if identity.has_psk and identity.enabled %}
-            <div class="inline-key" data-inline-psk="{% url 'reveal_local_psk' identity.pk %}">
-              {% csrf_token %}
-              <div class="inline-key-actions">
-                <input id="psk-{{ identity.pk }}" type="text" value="••••••••" readonly
-                       aria-label="PSK for {{ identity.display_name }}" autocomplete="off" spellcheck="false">
-                <button class="button secondary inline-key-toggle" type="button" aria-pressed="false"
-                        aria-label="Reveal PSK for {{ identity.display_name }}"
-                        aria-controls="psk-{{ identity.pk }}" title="Reveal PSK" hidden>
-                  <span class="psk-eye" aria-hidden="true"><i></i></span>
-                </button>
-                <a class="table-link" href="{% url 'local_psk' identity.pk %}">Manage</a>
-              </div>
-              <p class="muted" role="status"></p>
-            </div>
+            {% url 'reveal_local_psk' identity.pk as reveal_url %}
+            {% include "credentials/inline_psk.html" with field_id=identity.pk display_name=identity.display_name %}
             {% else %}
-            <a class="table-link" href="{% url 'local_psk' identity.pk %}">{% if identity.has_psk %}Manage PSK{% else %}Set up PSK{% endif %}</a>
+            <span class="muted">{% if identity.has_psk %}Unavailable{% else %}No key{% endif %}</span>
             {% endif %}
           </td>
           {% endif %}
+          <td>
+            {% url 'local_user_edit' identity.pk as edit_url %}
+            {% include "components/edit_link.html" with edit_label="Edit "|add:identity.display_name %}
+          </td>
         </tr>
+        {% empty %}
+        <tr><td class="table-empty muted" colspan="{% if user.is_superuser %}6{% else %}5{% endif %}">
+          {% if has_filters %}No users match these filters.{% else %}No local users yet.{% endif %}
+        </td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-  {% else %}
-  <p class="table-empty muted">No local users yet.</p>
-  {% endif %}
 </section>
+{% include "components/list_script.html" %}
+<script src="{% static 'local-users.js' %}" defer></script>
 {% if user.is_superuser and identities %}
 <script src="{% static 'inline-psk.js' %}" defer></script>
 {% endif %}

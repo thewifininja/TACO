@@ -1,7 +1,8 @@
 import json
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import requests
+from django.views.decorators.debug import sensitive_variables
 
 
 MPSK_PROFILES_PATH = "/api/v2/cmdb/wireless-controller/mpsk-profile"
@@ -26,7 +27,7 @@ def fortigate_origin(value):
     return f"https://{url.netloc}"
 
 
-def summarize_profiles(payload):
+def summarize_profiles(payload, *, include_key_names=False):
     if not isinstance(payload, dict) or payload.get("status") != "success":
         raise DiscoveryError("FortiGate did not report a successful profile lookup.")
     results = payload.get("results")
@@ -58,9 +59,21 @@ def summarize_profiles(payload):
                 vlan = group.get("vlan-id") if group.get("vlan-type") == "fixed-vlan" else None
                 if not isinstance(label, str) or not label or (vlan is not None and type(vlan) is not int):
                     raise ValueError
-                entries.append({
-                    "name": label, "vlan": vlan, "key_count": len(keys) if keys is not None else None,
-                })
+                entry = {"name": label, "vlan": vlan, "key_count": len(keys) if keys is not None else None}
+                if include_key_names and keys is not None:
+                    names = [key.get("name") if isinstance(key, dict) else None for key in keys]
+                    if all(isinstance(name, str) and name for name in names):
+                        entry["key_names"] = names
+                        limits = {}
+                        for key in keys:
+                            mode = key.get("concurrent-client-limit-type")
+                            maximum = key.get("concurrent-clients")
+                            limits[key["name"]] = {
+                                "mode": mode if mode in ("default", "unlimited", "specified") else None,
+                                "maximum": maximum if type(maximum) is int and 1 <= maximum <= 65535 else None,
+                            }
+                        entry["key_client_limits"] = limits
+                entries.append(entry)
             profiles.append({"name": name, "groups": entries})
     except (AttributeError, KeyError, TypeError, ValueError):
         raise DiscoveryError("FortiGate returned an unsupported MPSK inventory format.") from None
@@ -74,20 +87,29 @@ def summarize_profiles(payload):
 
 
 def request_profiles(origin, vdom, token, ca_file=None, *, create=None, skip_certificate_validation=False):
-    endpoint = fortigate_origin(origin) + MPSK_PROFILES_PATH
+    return request_mpsk_json(
+        origin, vdom, token, ca_file, MPSK_PROFILES_PATH,
+        data={"name": create} if create is not None else None,
+        skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token", "data", "body", "response", "raw", "payload")
+def request_mpsk_json(origin, vdom, token, ca_file, path, *, data=None, skip_certificate_validation=False):
+    endpoint = fortigate_origin(origin) + path
     verify = False if skip_certificate_validation else str(ca_file) if ca_file else True
     try:
         with requests.Session() as session:
             session.trust_env = False
-            request = session.get if create is None else session.post
-            body = {} if create is None else {"json": {"name": create}}
+            request = session.get if data is None else session.post
+            body = {} if data is None else {"json": data}
             with request(
                 endpoint, params={"vdom": vdom} if vdom else {},
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
                 timeout=(5, 20), verify=verify,
                 allow_redirects=False, stream=True, **body,
             ) as response:
-                if response.status_code not in ({200} if create is None else {200, 201}):
+                if response.status_code not in ({200} if data is None else {200, 201}):
                     raise DiscoveryError(f"FortiGate returned HTTP {response.status_code}. Check API permissions and VDOM.")
                 raw = bytearray()
                 for chunk in response.iter_content(chunk_size=65536):
@@ -104,10 +126,11 @@ def request_profiles(origin, vdom, token, ca_file=None, *, create=None, skip_cer
     return payload
 
 
-def discover(origin, vdom, token, ca_file=None, *, skip_certificate_validation=False):
-    return summarize_profiles(request_profiles(
-        origin, vdom, token, ca_file, skip_certificate_validation=skip_certificate_validation,
-    ))
+def discover(origin, vdom, token, ca_file=None, *, skip_certificate_validation=False, include_key_names=False):
+    return summarize_profiles(
+        request_profiles(origin, vdom, token, ca_file, skip_certificate_validation=skip_certificate_validation),
+        include_key_names=include_key_names,
+    )
 
 
 def create_profile(origin, vdom, token, name, ca_file=None, *, skip_certificate_validation=False):
@@ -121,3 +144,33 @@ def create_profile(origin, vdom, token, name, ca_file=None, *, skip_certificate_
             raise DiscoveryError("FortiGate did not confirm profile creation.")
     except DiscoveryError as error:
         raise DiscoveryError(f"{error} Scan before retrying creation.") from None
+
+
+@sensitive_variables("token", "passphrase", "payload", "key")
+def create_group_with_key(origin, vdom, token, ca_file, profile, addition, passphrase, *, skip_certificate_validation=False):
+    return create_group_with_keys(
+        origin, vdom, token, ca_file, profile, addition.group, addition.vlan,
+        [(addition.entry, passphrase, addition.client_limit_mode, addition.max_key_clients)],
+        skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token", "keys", "key_data", "passphrase", "key", "payload")
+def create_group_with_keys(origin, vdom, token, ca_file, profile, group, vlan, keys, *, skip_certificate_validation=False):
+    path = f"{MPSK_PROFILES_PATH}/{quote(profile, safe='')}/mpsk-group"
+    key_data = []
+    for entry, passphrase, limit_mode, max_clients in keys:
+        key = {"name": entry, "passphrase": passphrase, "key-type": "wpa2-personal"}
+        if limit_mode != "default":
+            key["concurrent-client-limit-type"] = limit_mode
+        if max_clients is not None:
+            key["concurrent-clients"] = max_clients
+        key_data.append(key)
+    try:
+        payload = request_mpsk_json(origin, vdom, token, ca_file, path, data={
+            "name": group, "vlan-type": "fixed-vlan", "vlan-id": vlan, "mpsk-key": key_data,
+        }, skip_certificate_validation=skip_certificate_validation)
+        if not isinstance(payload, dict) or payload.get("status") != "success":
+            raise DiscoveryError("FortiGate did not confirm MPSK group creation.")
+    except DiscoveryError as error:
+        raise DiscoveryError(f"{error} Check live inventory before retrying.") from None

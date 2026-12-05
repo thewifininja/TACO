@@ -1,64 +1,21 @@
+from uuid import UUID
+
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_POST
 
-from directory.models import LocalIdentity
+from directory.models import DirectoryConnection, Identity, LocalIdentity
 from taco.views import require_operator
 
-from . import psk
-from .forms import GeneratePskForm, ManualPskForm
-from .models import LocalPsk, PskEvent
-
-
-@login_required
-@never_cache
-@require_http_methods(["GET", "HEAD", "POST"])
-def local_psk(request, pk):
-    require_operator(request)
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    identity = get_object_or_404(LocalIdentity, pk=pk)
-    credential = LocalPsk.objects.filter(identity=identity).defer("ciphertext").first()
-    action = request.POST.get("action") if request.method == "POST" else None
-    generate_form = GeneratePskForm(credential, request.POST if action == "generate" else None, prefix="generate")
-    manual_form = ManualPskForm(credential, request.POST if action == "manual" else None, prefix="manual")
-    plaintext = None
-    error = None
-
-    try:
-        if request.method == "POST":
-            if action == "reveal":
-                plaintext = psk.reveal(identity.pk, request.user)
-            elif action in {"generate", "manual"}:
-                form = generate_form if action == "generate" else manual_form
-                if form.is_valid():
-                    data = form.cleaned_data
-                    if action == "generate":
-                        value = generate_form.generate_key()
-                        event = PskEvent.Action.GENERATED
-                    else:
-                        value = data["key"]
-                        event = PskEvent.Action.MANUAL
-                    psk.save(identity.pk, request.user, value, event, data["revision"])
-                    return redirect("local_psk", pk=identity.pk)
-            else:
-                return render(request, "400.html", status=400)
-    except psk.PskError as exc:
-        error = str(exc)
-
-    return render(request, "credentials/local_psk.html", {
-        "identity": identity,
-        "credential": credential,
-        "plaintext": plaintext,
-        "events": credential.events.select_related("operator").order_by("-pk")[:8] if credential else (),
-        "generate_form": generate_form,
-        "manual_form": manual_form,
-        "error": error,
-    })
+from . import psk, remote_psk
+from .forms import GeneratePskForm, KeyConstraintsForm, ManualPskForm
+from .models import PskEvent, RemotePsk
 
 
 @login_required
@@ -75,3 +32,89 @@ def reveal_local_psk(request, pk):
     except psk.PskError as error:
         return JsonResponse({"error": str(error)}, status=409)
     return JsonResponse({"key": plaintext})
+
+
+@login_required
+@never_cache
+@require_POST
+def reveal_remote_psk(request, pk):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    try:
+        plaintext = remote_psk.reveal(pk, request.user)
+    except RemotePsk.DoesNotExist:
+        return JsonResponse({"error": "Remote key not found."}, status=404)
+    except psk.PskError as error:
+        return JsonResponse({"error": str(error)}, status=409)
+    return JsonResponse({"key": plaintext})
+
+
+@login_required
+@never_cache
+@sensitive_post_parameters("manual-key")
+@sensitive_variables("plaintext")
+@require_http_methods(["GET", "HEAD", "POST"])
+def edit_remote_psk(request, pk):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    snapshot_identity = get_object_or_404(Identity.objects.select_related("run"), pk=pk)
+    try:
+        source_id = UUID(snapshot_identity.run.source)
+    except ValueError:
+        raise Http404 from None
+    connection = get_object_or_404(
+        DirectoryConnection.objects.defer("encrypted_key"), pk=source_id, provider=DirectoryConnection.Provider.GOOGLE,
+    )
+    identity = remote_psk.active_identity(connection, snapshot_identity.external_id)
+    if identity is None:
+        raise Http404
+    credential = RemotePsk.objects.filter(connection=connection, external_id=identity.external_id).defer("ciphertext").first()
+    action = request.POST.get("action") if request.method == "POST" else None
+    generate_form = GeneratePskForm(
+        credential, request.POST if action == "generate" else None,
+        initial=connection.psk_generation_settings, prefix="generate",
+    )
+    manual_form = ManualPskForm(credential, request.POST if action == "manual" else None, prefix="manual")
+    editor_url = reverse("edit_remote_psk", args=[identity.pk])
+    constraints_form = KeyConstraintsForm(
+        credential, request.POST if action == "constraints" else None, prefix="constraints",
+    ) if credential else None
+    if action == "constraints":
+        if constraints_form is None:
+            return render(request, "400.html", status=400)
+        if constraints_form.is_valid():
+            data = constraints_form.cleaned_data
+            try:
+                remote_psk.save_constraints(
+                    connection.pk, identity.external_id, request.user,
+                    mode=None if data["client_limit_mode"] == "inherit" else data["client_limit_mode"],
+                    maximum=data["max_key_clients"], expected_revision=data["revision"],
+                )
+            except psk.PskError as error:
+                constraints_form.add_error(None, str(error))
+            else:
+                messages.success(request, "Remote Wi-Fi key constraints saved.")
+                return redirect(editor_url)
+    elif request.method == "POST":
+        if action not in {"generate", "manual"}:
+            return render(request, "400.html", status=400)
+        form = generate_form if action == "generate" else manual_form
+        if form.is_valid():
+            plaintext = form.generate_key() if action == "generate" else form.cleaned_data["key"]
+            event = PskEvent.Action.GENERATED if action == "generate" else PskEvent.Action.MANUAL
+            try:
+                remote_psk.save(
+                    connection.pk, identity.external_id, request.user, plaintext, event, form.cleaned_data["revision"],
+                )
+            except psk.PskError as error:
+                form.add_error(None, str(error))
+            else:
+                messages.success(request, "Remote Wi-Fi PSK saved.")
+                return redirect(editor_url)
+    return render(request, "credentials/remote_psk.html", {
+        "identity": identity, "connection": connection, "credential": credential,
+        "generate_form": generate_form, "manual_form": manual_form, "key_form_url": editor_url,
+        "constraints_form": constraints_form,
+    })
