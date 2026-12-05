@@ -24,7 +24,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 
 ## Next milestone
 
-All four pilot placements have been recorded, and an approved client-limit update succeeded on an existing remote entry. Approved remote revocation is implemented and verified. The next milestones are rotation, configurable large-change thresholds, and scheduled reconciliation. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
+All four pilot placements have been recorded, and an approved client-limit update succeeded on an existing remote entry. Approved remote revocation is implemented and verified. On-demand replacement is implemented and verified by revision read-back. Configurable large-change thresholds and scheduled reconciliation are next. Run the Compose smoke test on a Docker-enabled runner, and validate client association and VLAN assignment when a test SSID is available.
 
 ### Provisioning design to resume
 
@@ -39,9 +39,11 @@ All four pilot placements have been recorded, and an approved client-limit updat
 2. **Logging.** Add a searchable activity view for administrator actions, sync runs, key generation and reveals, provisioning results, and approvals. Record actor, time, target, and outcome. Define retention and protect passphrases and credentials from log exposure.
 3. **Scoped administrators.** Let administrators add operator accounts and grant specific permissions, including key reveal and key reset independently. Define which sources or targets each role can manage and enforce those permissions server-side.
 4. **Remote source schedules.** Configure an optional sync cadence per source. Show the last outcome and next run, retain manual sync, and prevent overlapping runs for the same source.
-5. **FortiGate schedules.** Configure a cadence per FortiGate target or profile. Define how scheduled reconciliation treats stale directory data, pending approvals, and retries. Add unattended writes after TACO can track ownership and safely reconcile existing keys.
+5. **FortiGate schedules.** Configure a cadence per FortiGate target or profile. Define how scheduled reconciliation treats stale directory data, pending approvals, and retries. Scheduled sync may deploy an explicitly approved replacement. It never generates a replacement for an existing key on a timer. Add unattended writes after TACO can track ownership and safely reconcile existing keys.
 6. **Large-change approval.** Let administrators set absolute and percentage thresholds for changes such as removals, rotations, and VLAN moves. Notify designated administrators and hold execution until an authorized operator approves the exact plan. Require a new review if the plan changes.
 7. **SMTP and customizable PSK delivery.** Configure SMTP, sender and reply-to addresses, and test delivery. Design reusable subject and body templates with placeholders, previews, and per-policy selection. Decide whether to support direct PSK email, an expiring retrieval link, or both. Track delivery outcomes without logging PSKs.
+
+8. **Bulk key regeneration.** Let an administrator select users and review the affected keys, then run regeneration immediately or schedule it once for a specific date and time. Recheck the selection before execution and require a fresh approval if it changes. Coordinate replacement-key delivery with deployment. Recurring rotation is outside the pilot and can be reconsidered if a concrete use case comes up.
 
 Implement scoped approvals and change thresholds before enabling unattended FortiGate writes. Design administrator notifications and PSK delivery together so they can share SMTP settings while retaining separate permissions, templates, and audit events.
 
@@ -105,6 +107,7 @@ Implement scoped approvals and change thresholds before enabling unattended Fort
 | 2026-12-04 | Ran a disposable FortiGate lifecycle test with sample identities and generated dummy keys. | Verified group creation, addition to an existing group, scoped client-limit changes, isolated removal, and cleanup. FortiGate accepted the rotation script, but inventory did not expose a changed credential. Automated reconciliation remains unverified. For this pilot, an operator can confirm rotation by comparing the expected dummy PSK with the value revealed in the FortiGate GUI. A Wi-Fi association test is outside that acceptance check. |
 | 2026-12-04 | Verified an approved existing-group addition through TACO using a sample directory and a live disposable FortiGate profile. | Synced changed membership, generated keys, added one key, and confirmed the neighbor and two No change rows. Removed the disposable profile, rolled back local fixtures, and verified the original inventory. |
 | 2026-12-04 | Verified approved remote-key removal with a sample directory and a disposable live FortiGate profile. | An unapplied mapping and a failed sync blocked removal. The approved change removed only the intended key, preserved its neighbor, and recorded the event. Cleaned up the fixture and verified the original inventory. All 72 tests passed on SQLite and PostgreSQL. |
+| 2026-12-04 | Added on-demand replacement for managed FortiGate keys. | Verified a dummy remote replacement on live FortiOS. The new revision marker appeared, neighboring entries stayed intact, and both preview rows showed No change. The isolated fixture remains available for GUI comparison of the actual passphrase. All 73 tests passed on SQLite and PostgreSQL. |
 
 ## Workstation development
 

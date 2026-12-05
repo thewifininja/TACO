@@ -456,3 +456,51 @@ class SyncPreviewTests(TestCase):
             self.assertFalse(FortiGateKeyPlacement.objects.filter(pk=placement.pk).exists())
             self.assertEqual(FortiGateKeyRemoval.objects.get().remote_key, key)
             self.assertNotContains(self.client.post(self.url, {"policy": policy.pk}), "Remove key")
+
+    def test_managed_key_replacement_requires_current_revision_and_marker_readback(self):
+        from unittest.mock import patch
+
+        from .models import FortiGateKeyPlacement, FortiGateKeyReplacement
+
+        group = LocalGroup.objects.create(name="Lab rotation")
+        identity = LocalIdentity.objects.create(username="rotation", display_name="Rotation")
+        group.identities.add(identity)
+        key = LocalPsk.objects.create(identity=identity, ciphertext=b"fixture", key_fingerprint="fixture", revision=2)
+        policy = self.policy("Lab rotation", priority=10, vlan=210, local_group=group)
+        entry = key_entry_name(self.target.pk, identity.pk, identity.username)
+        placement = FortiGateKeyPlacement.objects.create(
+            target=self.target, policy=policy, origin=self.target.origin, vdom=self.target.vdom,
+            profile=self.target.profile, group="Lab", entry=entry, vlan=210,
+            local_key=key, recorded_by=self.admin, deployed_revision=1,
+        )
+        live_group = {
+            "name": "Lab", "vlan": 210, "key_names": [entry, "neighbor"], "key_count": 2,
+            "key_client_limits": {name: {"mode": "default", "maximum": 256} for name in (entry, "neighbor")},
+        }
+        before = {"profiles": [{"name": "Campus", "groups": [live_group]}]}
+        after = {"profiles": [{"name": "Campus", "groups": [{**live_group, "key_revisions": {entry: 3}}]}]}
+        with (
+            patch("infrastructure.views.profile_request", return_value=before) as discover,
+            patch("infrastructure.views.fortigate_access") as access,
+            patch("infrastructure.views.psk.reveal", return_value="fixture-psk"),
+            patch("infrastructure.views.replace_key_passphrase") as write,
+        ):
+            access.return_value.__enter__.return_value = ("token", None)
+            preview = self.client.post(self.url, {"policy": policy.pk})
+            self.assertContains(preview, "Replace key")
+            old = preview.context["policy_preview"][0].management_approval
+            key.revision = 3
+            key.save(update_fields=["revision"])
+            self.assertContains(self.client.post(self.url, {"management_approval": old}), "proposal changed")
+            write.assert_not_called()
+
+            preview = self.client.post(self.url, {"policy": policy.pk})
+            approval = preview.context["policy_preview"][0].management_approval
+            discover.side_effect = [before, after, after]
+            self.assertRedirects(self.client.post(self.url, {"management_approval": approval}), f"{self.url}?policy={policy.pk}")
+            write.assert_called_once()
+            self.assertEqual(write.call_args.args[-3:], (entry, "fixture-psk", 3))
+            placement.refresh_from_db()
+            self.assertEqual(placement.deployed_revision, 3)
+            self.assertEqual(FortiGateKeyReplacement.objects.get().revision, 3)
+            self.assertNotContains(self.client.post(self.url, {"policy": policy.pk}), "Replace key")

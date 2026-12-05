@@ -18,7 +18,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_safe
 
-from credentials import psk
+from credentials import psk, remote_psk
 from credentials.models import KeyClientLimit, LocalPsk
 from directory.models import DirectoryConnection, LocalIdentity
 from taco.list_forms import OperatorListFilter
@@ -26,9 +26,9 @@ from taco.views import require_operator
 
 from . import ownership, remote_apply, remote_removal
 from .eligibility import evaluate_policies
-from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, create_group_with_keys, create_profile, discover, remove_key_from_group, update_key_client_limit
+from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, create_group_with_keys, create_profile, discover, remove_key_from_group, replace_key_passphrase, update_key_client_limit
 from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, policy_values
-from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateProfileCreation
+from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGateProfileCreation
 from .placement import plan_placement
 from .policy_preview import policy_credentials, preview_policy
 from .provisioning import ProvisioningCheckError, plan_key_addition
@@ -345,7 +345,7 @@ def apply_group_addition(target_id, signed_plan, user):
             raise ProvisioningCheckError(
                 "FortiGate created the key, but the requested client limit could not be confirmed. Review the entry on FortiGate."
             )
-    ownership.record(target, credential, addition.group, addition.entry, addition.vlan, user, policy=row.winner)
+    ownership.record(target, credential, addition.group, addition.entry, addition.vlan, user, policy=row.winner, deployed_revision=credential.revision)
     return addition
 
 
@@ -380,12 +380,12 @@ def apply_remote_group(target_id, signed_plan, operator):
     remote_apply.verify_group(profile_request(target, include_key_names=True), target.profile, approved)
     for external_id, credential in policy_credentials(policy).items():
         if external_id in approved["entries"]:
-            ownership.record(target, credential, approved["group"], approved["entries"][external_id], approved["vlan"], operator, remote=True, policy=policy)
+            ownership.record(target, credential, approved["group"], approved["entries"][external_id], approved["vlan"], operator, remote=True, policy=policy, deployed_revision=approved["revisions"][external_id][0])
     return policy, approved["group"], len(keys)
 
 
 @transaction.atomic
-@sensitive_variables("token")
+@sensitive_variables("token", "passphrase")
 def manage_existing_key(target_id, signed_plan, operator):
     approved = ownership.unpack(signed_plan, target_id, operator)
     target = get_object_or_404(FortiGate.objects.select_for_update(), pk=target_id)
@@ -438,6 +438,23 @@ def manage_existing_key(target_id, signed_plan, operator):
             )
         ownership.verify_limit_change(target, inventory, profile_request(target, include_key_names=True), approved)
         placement.save(update_fields=["verified_at"])
+    elif approved["kind"] == "replace":
+        if approved["remote"]:
+            passphrase = remote_psk.decrypt(credential)
+        else:
+            passphrase = psk.reveal(credential.identity_id, operator)
+        with fortigate_access(target) as (token, ca_path):
+            replace_key_passphrase(
+                target.origin, target.vdom, token, ca_path, target.profile, placement.group, placement.entry,
+                passphrase, approved["revision"], skip_certificate_validation=target.skip_certificate_validation,
+            )
+        ownership.verify_replacement(target, inventory, profile_request(target, include_key_names=True), approved)
+        placement.deployed_revision = approved["revision"]
+        placement.save(update_fields=["deployed_revision", "verified_at"])
+        FortiGateKeyReplacement.objects.create(
+            target=target, policy=policy, profile=target.profile, group=placement.group,
+            entry=placement.entry, revision=approved["revision"], operator=operator,
+        )
     return policy, approved["kind"]
 
 
@@ -460,12 +477,13 @@ def sync_preview(request, pk):
     if request.method == "POST" and "management_approval" in request.POST:
         try:
             policy, action = manage_existing_key(pk, request.POST["management_approval"], request.user)
-        except (DiscoveryError, ProvisioningCheckError) as exc:
+        except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
             error = str(exc)
         else:
             message = {
                 "update": "Client limit updated and verified.", "adopt": "FortiGate key ownership recorded.",
                 "remove": "FortiGate key removed and verified.",
+                "replace": "FortiGate confirmed the new key revision.",
             }[action]
             messages.success(request, message)
             return redirect(f"{reverse('fortigate_sync_preview', args=[pk])}?policy={policy.pk}")
@@ -506,6 +524,8 @@ def sync_preview(request, pk):
                 policy_preview.extend(removals)
                 totals = Counter(change.action for change in policy_preview)
                 actions = ["Add", "Update", "No change", "Blocked"]
+                if totals["Replace"]:
+                    actions.insert(2, "Replace")
                 if removals:
                     actions.insert(2, "Remove")
                 policy_counts = [(action, totals[action]) for action in actions]

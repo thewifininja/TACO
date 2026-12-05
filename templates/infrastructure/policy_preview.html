@@ -40,7 +40,7 @@
             <form method="post">
               {% csrf_token %}
               <button class="button secondary row-action" name="management_approval" value="{{ change.management_approval }}">
-                {% if change.management_action == "adopt" %}Confirm ownership{% elif change.management_action == "remove" %}Remove key{% else %}Apply client limit{% endif %}
+                {% if change.management_action == "adopt" %}Confirm ownership{% elif change.management_action == "remove" %}Remove key{% elif change.management_action == "replace" %}Replace key{% else %}Apply client limit{% endif %}
               </button>
             </form>
             {% elif change.managed %}Managed{% else %}—{% endif %}

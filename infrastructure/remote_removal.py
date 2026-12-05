@@ -64,5 +64,9 @@ def verify_removal(target, before, after, approved):
     group["key_names"].remove(approved["entry"])
     group["key_count"] -= 1
     group.get("key_client_limits", {}).pop(approved["entry"], None)
+    revisions = group.get("key_revisions", {})
+    revisions.pop(approved["entry"], None)
+    if not revisions:
+        group.pop("key_revisions", None)
     if expected != observed:
         raise ProvisioningCheckError("FortiGate did not confirm the exact removal. Review live inventory.")

@@ -99,6 +99,7 @@ class FortiGateKeyPlacement(models.Model):
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     recorded_at = models.DateTimeField(auto_now_add=True)
     verified_at = models.DateTimeField(auto_now=True)
+    deployed_revision = models.PositiveIntegerField(null=True, editable=False)
     policy = models.ForeignKey(DeploymentPolicy, null=True, on_delete=models.PROTECT)
 
     class Meta:
@@ -133,5 +134,16 @@ class FortiGateKeyRemoval(models.Model):
     group = models.CharField(max_length=35)
     entry = models.CharField(max_length=35)
     vlan = models.PositiveIntegerField()
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+
+class FortiGateKeyReplacement(models.Model):
+    target = models.ForeignKey(FortiGate, on_delete=models.PROTECT)
+    policy = models.ForeignKey(DeploymentPolicy, on_delete=models.PROTECT)
+    profile = models.CharField(max_length=100)
+    group = models.CharField(max_length=35)
+    entry = models.CharField(max_length=35)
+    revision = models.PositiveIntegerField()
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     occurred_at = models.DateTimeField(auto_now_add=True)

@@ -14,7 +14,7 @@ def scope(target):
     return {"target": target, "origin": target.origin, "vdom": target.vdom, "profile": target.profile}
 
 
-def record(target, credential, group, entry, vlan, operator, *, remote=False, policy=None):
+def record(target, credential, group, entry, vlan, operator, *, remote=False, policy=None, deployed_revision=None):
     owner_field = "remote_key" if remote else "local_key"
     location = {**scope(target), "group": group, "entry": entry}
     placement = FortiGateKeyPlacement.objects.filter(**location).first()
@@ -28,7 +28,7 @@ def record(target, credential, group, entry, vlan, operator, *, remote=False, po
     if FortiGateKeyPlacement.objects.filter(**scope(target), **{owner_field: credential}).exists():
         raise ProvisioningCheckError("This key already has a recorded placement on the profile.")
     return FortiGateKeyPlacement.objects.create(
-        **location, **{owner_field: credential}, vlan=vlan, recorded_by=operator, policy=policy,
+        **location, **{owner_field: credential}, vlan=vlan, recorded_by=operator, policy=policy, deployed_revision=deployed_revision,
     )
 
 
@@ -58,9 +58,19 @@ def proposals(target, policy, plan, credentials, inventory, operator):
         mode, maximum, _ = effective_constraints(policy, key)
         current = groups[change.group]["key_client_limits"][change.entry]
         action = "update" if existing and existing.policy_id else "adopt"
-        if action == "update" and change.action != "Update":
-            yield replace(change, managed=True)
-            continue
+        if action == "update":
+            if existing.deployed_revision is None and change.action != "Update":
+                action = "replace"
+                change = replace(change, action="Replace", reason="The deployed revision is unknown. Apply the current stored key to establish it.")
+            elif existing.deployed_revision is not None and existing.deployed_revision != key.revision:
+                action = "replace"
+                change = replace(
+                    change, action="Replace",
+                    reason=f"Deploy stored key revision {key.revision} in place of revision {existing.deployed_revision}.",
+                )
+            elif change.action != "Update":
+                yield replace(change, managed=True)
+                continue
         data = {
             "operator": str(operator.pk), "target": str(target.pk), "origin": target.origin,
             "vdom": target.vdom, "profile": target.profile, "policy": policy.pk,
@@ -68,6 +78,7 @@ def proposals(target, policy, plan, credentials, inventory, operator):
             "group": change.group, "entry": change.entry, "vlan": policy.vlan,
             "key": key.pk, "remote": remote, "revision": key.revision, "constraints_revision": key.constraints_revision,
             "mode": mode, "maximum": maximum, "current": current,
+            "deployed_revision": existing.deployed_revision if existing else None,
             "group_inventory": groups[change.group],
         }
         yield replace(
@@ -100,3 +111,12 @@ def verify_limit_change(target, before, after, proposal):
         desired["maximum"] = observed[group]["key_client_limits"][entry]["maximum"]
     if expected != observed:
         raise ProvisioningCheckError("FortiGate read-back did not match the exact proposed change. Review the live inventory.")
+
+
+
+def verify_replacement(target, before, after, proposal):
+    expected = deepcopy({group["name"]: group for group in profile_groups(target, before)})
+    observed = {group["name"]: group for group in profile_groups(target, after)}
+    expected[proposal["group"]].setdefault("key_revisions", {})[proposal["entry"]] = proposal["revision"]
+    if observed != expected:
+        raise ProvisioningCheckError("FortiGate did not confirm the replacement revision with the other entries intact.")

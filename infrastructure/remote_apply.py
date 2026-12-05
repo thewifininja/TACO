@@ -77,6 +77,8 @@ def verify_group(inventory, profile, approval):
     limits = groups[0].get("key_client_limits", {})
     if any(name not in limits or limits[name] != value for name, value in previous.get("key_client_limits", {}).items()):
         raise ProvisioningCheckError("FortiGate reported a change to an existing key. Review live inventory.")
+    if groups[0].get("key_revisions", {}) != previous.get("key_revisions", {}):
+        raise ProvisioningCheckError("FortiGate reported a change to an existing key revision.")
     for external_id, entry in approval["entries"].items():
         mode, maximum = approval["client_limits"][external_id]
         actual = limits.get(entry, {})

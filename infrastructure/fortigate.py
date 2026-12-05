@@ -1,4 +1,5 @@
 import json
+import re
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -73,6 +74,14 @@ def summarize_profiles(payload, *, include_key_names=False):
                                 "maximum": maximum if type(maximum) is int and 1 <= maximum <= 65535 else None,
                             }
                         entry["key_client_limits"] = limits
+                        revisions = {}
+                        for key in keys:
+                            comment = key.get("comment")
+                            match = re.fullmatch(r"TACO PSK revision ([1-9][0-9]{0,9})", comment) if isinstance(comment, str) else None
+                            if match:
+                                revisions[key["name"]] = int(match[1])
+                        if revisions:
+                            entry["key_revisions"] = revisions
                 entries.append(entry)
             profiles.append({"name": name, "groups": entries})
     except (AttributeError, KeyError, TypeError, ValueError):
@@ -231,13 +240,17 @@ def update_key_client_limit(origin, vdom, token, ca_file, profile, group, entry,
     )
 
 
+@sensitive_variables("passphrase")
+def script_passphrase(passphrase):
+    if not re.fullmatch(r"[ -~]{8,64}", passphrase) or any(char in passphrase for char in ('"', "\\", "$", "`", "?", "#")):
+        raise DiscoveryError("This PSK contains characters the targeted FortiOS script cannot safely encode.")
+    return passphrase
+
+
 @sensitive_variables("token", "passphrase", "commands")
 def add_key_to_group(origin, vdom, token, ca_file, profile, group, entry, passphrase, mode, maximum,
                      *, skip_certificate_validation=False):
-    from re import fullmatch
-
-    if not fullmatch(r"[ -~]{8,64}", passphrase) or any(char in passphrase for char in ('"', "\\", "$", "`", "?", "#")):
-        raise DiscoveryError("This PSK contains characters the targeted FortiOS script cannot safely encode.")
+    passphrase = script_passphrase(passphrase)
     commands = key_edit_commands(profile, group, entry, mode, maximum)
     commands.extend(["set key-type wpa2-personal", f'set passphrase "{passphrase}"'])
     upload_key_script(
@@ -250,5 +263,18 @@ def remove_key_from_group(origin, vdom, token, ca_file, profile, group, entry, *
     commands = key_edit_commands(profile, group, entry, "default", None)[:5]
     commands.extend([f'delete "{entry}"', "end", "next", "end", "next", "end", ""])
     upload_config_script(
+        origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token", "passphrase", "commands")
+def replace_key_passphrase(origin, vdom, token, ca_file, profile, group, entry, passphrase, revision,
+                           *, skip_certificate_validation=False):
+    if type(revision) is not int or not 1 <= revision <= 2147483647:
+        raise DiscoveryError("Invalid PSK revision.")
+    passphrase = script_passphrase(passphrase)
+    commands = key_edit_commands(profile, group, entry, "default", None)[:-1]
+    commands.extend([f'set passphrase "{passphrase}"', f'set comment "TACO PSK revision {revision}"'])
+    upload_key_script(
         origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation,
     )

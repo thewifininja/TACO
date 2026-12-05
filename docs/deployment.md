@@ -110,6 +110,12 @@ A successful TACO provision records the FortiGate target, profile, group, entry,
 
 After changing a policy limit or per-key override, run **Preview whole policy**. Review the existing and proposed limits, then choose **Apply client limit** for the managed entry. TACO rechecks placement, policy, and live inventory before sending a FortiOS configuration script that sets only the client limit for that key. The FortiGate API account needs permission to run the configuration-script upload endpoint. TACO reports success only if inventory confirms the targeted limit and the other entries on the profile match their prior state.
 
+### Deploy a replacement PSK
+
+After you explicitly regenerate or enter a replacement PSK in TACO, open the policy’s **Preview whole policy** and review **Replace key** for the managed entry. TACO records the deployed revision for new placements. Older placements with an unknown deployed revision can establish it by explicitly applying the current stored key.
+
+FortiGate receives only the selected entry’s passphrase and a non-secret revision marker in its comment. TACO checks that marker and the surrounding inventory before recording the deployment. The marker does not contain the PSK. Compare the actual passphrase in the FortiGate GUI when validating a pilot key. Existing-entry replacement uses the targeted FortiOS script, which rejects characters it cannot safely encode.
+
 ### Remove a managed remote key
 
 Complete a successful source sync and apply the updated group mapping. **Preview whole policy** shows a **Remove** row when a user is absent from the applied group and has no other matching policy on the profile. Choose **Remove key** to approve that individual change. TACO verifies the remaining entries and records the removal. The encrypted PSK stays in TACO for potential future use.
