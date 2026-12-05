@@ -24,15 +24,18 @@
       <tbody>
       {% for group in local_groups %}
         <tr>
-          <td>{{ group.name }}</td><td>Local</td><td>—</td><td>{{ group.member_count }} · Manual</td>
+          <td><strong>{{ group.name }}</strong></td><td>Local</td><td>—</td><td>{{ group.member_count }} · Manual</td>
           <td>{% url 'local_group_edit' group.pk as edit_url %}
             {% include "components/edit_link.html" with edit_label="Edit "|add:group.name %}</td>
         </tr>
       {% endfor %}
       {% for group in remote_groups %}
-        <tr><td><a class="table-link" href="{% url 'remote_group_membership' group.pk %}">{{ group.name }}</a></td><td>Remote</td><td>{{ group.connection.name }} · {{ group.connection.get_provider_display }}</td><td>{% if group.rule %}{{ group.member_count }} applied{% else %}Mapping not configured{% endif %}</td>
-          <td>{% url 'remote_group_edit' group.pk as edit_url %}
-            {% include "components/edit_link.html" with edit_label="Edit "|add:group.name %}</td></tr>
+        <tr><td><strong>{{ group.name }}</strong></td><td>Remote</td><td>{{ group.connection.name }} · {{ group.connection.get_provider_display }}</td><td>{% if group.rule %}{{ group.member_count }} applied{% else %}Mapping not configured{% endif %}</td>
+          <td><div class="actions">
+            <a class="button secondary row-action" href="{% url 'remote_group_membership' group.pk %}" aria-label="Membership for {{ group.name }}">Membership</a>
+            {% url 'remote_group_edit' group.pk as edit_url %}
+            {% include "components/edit_link.html" with edit_label="Edit "|add:group.name %}
+          </div></td></tr>
       {% endfor %}
       {% if not local_groups and not remote_groups %}
         <tr><td colspan="5" class="muted">{% if has_filters %}No user groups match these filters.{% else %}No user groups yet.{% endif %}</td></tr>

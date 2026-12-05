@@ -7,6 +7,7 @@
   <div class="actions">
     <a class="button secondary" href="{% url 'fortigate_connection' target.pk %}">Edit connection</a>
     {% if target.profile %}
+    <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>
     <a class="button secondary" href="{% url 'fortigate_removal_threshold' target.pk %}">Removal thresholds</a>
     {% endif %}
   </div>

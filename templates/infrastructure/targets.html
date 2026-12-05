@@ -33,7 +33,10 @@
             <div class="actions">
               {% url 'fortigate_profile' target.pk as edit_url %}
               {% include "components/edit_link.html" with edit_label="Manage "|add:target.name %}
-              {% if target.profile %}<a class="button secondary row-action" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>{% endif %}
+              {% if target.profile %}
+              <a class="button secondary row-action" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>
+              <a class="button secondary row-action" href="{% url 'fortigate_sync_preview' target.pk %}">Preview PSK sync</a>
+              {% endif %}
             </div>
           </td>
         </tr>

@@ -1,9 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Infrastructure · TACO{% endblock %}
+{% block title %}Capacity planning · TACO{% endblock %}
 {% block content %}
 <header class="page-heading">
-  <div><h1>{% if target %}Capacity preview{% else %}Offline placement{% endif %}</h1><p class="muted">{% if target %}{{ target.name }} · {{ target.profile }}{% else %}Preview where new Wi-Fi keys can fit on a FortiGate MPSK profile.{% endif %}</p></div>
-  {% if target %}<a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Back to policies</a>{% else %}<a class="button secondary" href="{% url 'infrastructure' %}">Back to FortiGates</a>{% endif %}
+  <div><h1>{% if target %}Capacity planning{% else %}Offline capacity planning{% endif %}</h1><p class="muted">{% if target %}{{ target.name }} · {{ target.profile }}{% else %}Preview where new Wi-Fi keys can fit on a FortiGate MPSK profile.{% endif %}</p></div>
+  {% if target %}
+  <a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Back to policies</a>
+  {% elif user.is_superuser %}
+  <a class="button secondary" href="{% url 'infrastructure' %}">Back to FortiGates</a>
+  {% endif %}
 </header>
 {% if target %}
 <form method="get" class="source-picker">
@@ -49,7 +53,6 @@
     <h2>Planning a FortiGate target</h2>
     <p class="muted">{% if target %}Review the latest scanned inventory and select which groups can receive keys.{% else %}Upload inventory from the read-only discovery command, or leave it blank to model an empty profile.{% endif %} Use confirmed capacity for the controller, VDOM, and profile.</p>
     <p class="muted">For example, if 5,000 keys are already on the controller and you expect 1,000 new users with one key each, enter 1,000.</p>
-    {% if target %}<p><a href="{% url 'infrastructure' %}">Back to FortiGates</a></p>{% endif %}
   </aside>
 </div>
 {% if plan %}

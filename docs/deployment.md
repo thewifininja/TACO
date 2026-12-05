@@ -94,7 +94,7 @@ Policies are bound to the original management address, VDOM, and profile. They s
 
 ### Preview policy matches
 
-Set a **Priority** on each policy. Lower numbers win among policies for the same profile, and equal top priorities produce a conflict for overlapping users. From **Deployment policies**, choose **Preview PSK sync**. The results show each user once per identity source, their matched policies, the selected VLAN, and whether a local PSK is available. A remote source with a failed or pending sync is flagged. This preview changes no credentials or FortiGate settings.
+Set a **Priority** on each policy. Lower numbers win among policies for the same profile, and equal top priorities produce a conflict for overlapping users. In **Infrastructure**, choose **Preview PSK sync** for the FortiGate. Use **Matched users** to see which policies each user matches, which one takes priority, and whether a key is available. A remote source with a failed or pending sync is flagged. This preview changes no credentials or FortiGate settings.
 
 ### Preview a FortiGate profile
 

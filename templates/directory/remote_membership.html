@@ -31,7 +31,7 @@
 {% endif %}
 {% if blocked %}<p class="notice" role="status">{{ blocked }}</p>{% endif %}
 {% if plan %}
-<section class="card table-card">
+<section class="card table-card operator-list-card">
   <div class="section-heading">
     <div>
       <h2>Membership preview</h2>
@@ -46,25 +46,20 @@
     </form>
     {% endif %}
   </div>
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Membership preview">
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Membership preview">
     <table>
       <thead><tr><th scope="col">User</th><th scope="col">Change</th></tr></thead>
       <tbody>
         {% for identity, label in page %}
-        <tr><td>{{ identity.display_name }}<div class="muted">{{ identity.email }}</div></td><td>{{ label }}</td></tr>
+        <tr><td><strong>{{ identity.display_name }}</strong><div class="muted">{{ identity.email }}</div></td>
+          <td><span class="status {% if label == 'Add' %}succeeded{% elif label == 'Remove' %}failed{% else %}neutral{% endif %}">{{ label }}</span></td></tr>
         {% empty %}
         <tr><td colspan="2" class="muted">No matching users.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-  {% if page.has_other_pages %}
-  <div class="section-heading">
-    {% if page.has_previous %}<a class="button secondary" href="{% querystring page=page.previous_page_number %}">Previous</a>{% endif %}
-    <span class="muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
-    {% if page.has_next %}<a class="button secondary" href="{% querystring page=page.next_page_number %}">Next</a>{% endif %}
-  </div>
-  {% endif %}
+  {% include "components/pagination.html" %}
 </section>
 {% endif %}
 {% endblock %}
