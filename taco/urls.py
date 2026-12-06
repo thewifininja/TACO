@@ -1,7 +1,7 @@
 from django.contrib.auth.views import LogoutView
 from django.urls import path
 
-from accounts import email_settings, operators
+from accounts import email_settings, operators, upgrade
 from accounts.setup import provision_administrator
 from credentials import delivery_views
 from credentials.views import edit_remote_psk, reset_local_psk, reset_remote_psk, reveal_local_psk, reveal_remote_psk
@@ -24,6 +24,7 @@ urlpatterns = [
     path("operators/<int:pk>/", operators.operator_edit, name="operator_edit"),
     path("settings/email/", email_settings.email_settings, name="email_settings"),
     path("settings/email/test/", email_settings.email_test, name="email_test"),
+    path("settings/updates/", upgrade.updates, name="local_updates"),
     path("settings/wifi-delivery/", delivery_views.settings_page, name="psk_delivery_settings"),
     path("settings/wifi-delivery/test/", delivery_views.test_email, name="psk_delivery_test"),
     path("infrastructure/", infrastructure.infrastructure, name="infrastructure"),

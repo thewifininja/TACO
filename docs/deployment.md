@@ -41,11 +41,13 @@ The TACO extension starts PostgreSQL, TACO, and its background workers. Enable *
 
 The same installer selects the native app image on x86-64 and ARM64, including Apple Silicon. GitHub Actions builds and runs the installation checks on both architectures before publishing a new Desktop build.
 
-The extension creates two named Docker volumes, `taco-desktop-extension-postgres` for the database and `taco-desktop-extension-keys` for encryption keys and the local certificate. Container recreation and extension updates reuse these volumes. Use **Update** to move to a new version. Back up both volumes before choosing **Uninstall**, which removed both volumes in the Docker Desktop test. The extension starts a fresh database with its own volumes if you have already used the separate Compose launcher.
+The extension creates two named Docker volumes, `taco-desktop-extension-postgres` for the database and `taco-desktop-extension-keys` for encryption keys and the local certificate. Container recreation and extension updates reuse these volumes. Back up both volumes before choosing **Uninstall**, which removed both volumes in the Docker Desktop test. The extension starts a fresh database with its own volumes if you have already used the separate Compose launcher.
+
+To inspect the services, enable **Settings → Extensions → Show Docker Extensions system containers** in Docker Desktop. Expand the TACO group in **Containers** to see its ports and mounts. The extension publishes `127.0.0.1:8043` to port `8000` in the web container. PostgreSQL stays on its private Docker network. You can also inspect both volumes in **Volumes**. The extension defines these mappings in its packaged Compose file. Use a regular Compose deployment for custom mappings. [Docker Desktop extension visibility](https://docs.docker.com/extensions/settings-feedback/#see-containers-created-by-extensions)
 
 The [Docker Desktop extension workflow](../.github/workflows/desktop-extension.yml) tests builds on pull requests and publishes versioned updates from `main` and the current development branch. It stores the versioned app image in GHCR and the installable package in the public `thewifininja/taco-desktop` Docker Hub repository. Publishing requires the `DOCKERHUB_TOKEN` GitHub Actions secret with Docker Hub write access.
 
-Get the installer link for each version from the summary of its successful [Docker Desktop extension run](https://github.com/thewifininja/TACO/actions/workflows/desktop-extension.yml). A shared link lets users install or update from Docker Desktop if their settings allow extensions outside the Marketplace. Marketplace search and update notifications become available after Docker accepts a Marketplace submission. [Docker extension sharing](https://docs.docker.com/extensions/extensions-sdk/extensions/share/) · [Marketplace publication](https://docs.docker.com/extensions/extensions-sdk/extensions/publish/)
+Get the installer link for each version from the summary of its successful [Docker Desktop extension run](https://github.com/thewifininja/TACO/actions/workflows/desktop-extension.yml). A shared link allows first-time installation if Docker Desktop settings allow extensions outside the Marketplace. Use the [shared extension update command](#update-a-shared-docker-desktop-extension) for existing installations. [Docker extension sharing](https://docs.docker.com/extensions/extensions-sdk/extensions/share/)
 
 ## Start a Docker Desktop sandbox
 
@@ -371,10 +373,38 @@ Preserve `django_key`, `psk_key`, `directory_key`, and `fortigate_key` with the 
 
 | Installation | How to upgrade |
 |---|---|
-| Local Python checkout | Stop the running web and worker processes, back up PostgreSQL and the original secrets, update the checkout and dependencies, run migrations, then restart both processes. |
+| Local Python checkout | Use **Settings → Updates** with the Linux user services, or follow the manual upgrade procedure below. |
 | Docker Compose with published images | Use the [matching tagged deployment files and image](#upgrade-a-tagged-deployment). |
 | Docker Compose built from source | Follow the tagged deployment backup and verification steps. After updating the checkout, run `docker compose build web` with `TACO_IMAGE=taco:local`, then `docker compose up -d --no-build --wait`. |
-| Docker Desktop extension | Back up the database and key volumes, then open the new installer link and choose **Update**. Docker Desktop reuses both volumes. **Uninstall** can remove both volumes. |
+| Docker Desktop extension | Back up the database and key volumes, then use `docker extension update thewifininja/taco-desktop:VERSION` with the new numeric version. The update reuses both volumes. **Uninstall** can remove both volumes. |
+
+#### Update from GitHub on a local Python installation
+
+Use a Linux Git checkout that tracks its matching branch in the official TACO GitHub repository. Set up `.venv`, the local `.env.dev`, and PostgreSQL first. Install a compatible `pg_dump` client or export its path as `TACO_PG_DUMP` in `.env.dev`. The default user services run in that checkout and read `.env.dev`. If you use another loopback port, export `TACO_LOCAL_PORT` there so the web service and health check agree.
+
+Install the persistent web and worker units once. For a fresh setup, apply migrations and collect static files with the local Python environment first. Stop any existing web and worker processes before starting the new units, and leave PostgreSQL running.
+
+```sh
+./scripts/install-local-services.sh
+systemctl --user start taco-local-web.service taco-local-worker.service
+```
+
+In **Settings → Updates**, select **Check GitHub**, then **Install update** to apply the displayed commit. The upgrader prepares dependencies before stopping services, backs up PostgreSQL, advances the clean Git checkout, runs migrations, collects static files, and restarts the services. It verifies HTTPS health before starting the worker. The same operation is available at the host with `./scripts/upgrade-local.sh check`, `apply`, or `status`.
+
+The updater follows your tracked branch and accepts fast-forward changes on a clean checkout. For custom service names, export `TACO_UPGRADE_WEB_UNIT` and `TACO_UPGRADE_WORKER_UNIT` in `.env.dev`. Both services must use the checkout as their working directory and launch via `scripts/run-local.sh`. The updater keeps each database dump, commit record, and newly prepared virtual environment under `secrets/local-upgrade/`. The services use the active environment selected there.
+
+If the app does not return, check `secrets/local-upgrade/status.json` and `journalctl --user -u taco-local-upgrade.service` on the host. If the checkout or schema changed, recover with the recorded previous commit, matching database dump, and original keys. Point `secrets/local-upgrade/python` to the recorded previous virtual environment, or remove that symlink to return to the initial `.venv`. Archive the status file after the restored web and worker services are healthy to allow another update.
+
+#### Update a shared Docker Desktop extension
+
+The shared installer opens Docker Desktop for a first install. Docker Desktop does not show update notifications for extensions distributed this way. Use the next version from a successful [Desktop build](https://github.com/thewifininja/TACO/actions/workflows/desktop-extension.yml) and run the update in place. For example, to update an older installation to 0.1.11:
+
+```sh
+docker extension update thewifininja/taco-desktop:0.1.11
+docker extension ls
+```
+
+Open **TACO → Open TACO** and verify sign-in. Keep both volumes together in your backup. [Docker Desktop’s shared extension update instructions](https://docs.docker.com/extensions/non-marketplace/#update-an-extension)
 
 #### Upgrade a local Python checkout
 

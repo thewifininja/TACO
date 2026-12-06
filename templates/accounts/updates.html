@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Updates · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Updates</h1><p class="muted">Check and update this installation.</p></div>
+</header>
+{% include "accounts/settings_links.html" with settings_section="updates" %}
+<section class="card editor stack">
+  {% if reason %}
+    <p>{{ reason }}</p>
+    {% if container %}
+      <p>For a shared Docker Desktop extension, use <code>docker extension update thewifininja/taco-desktop:VERSION</code>.</p>
+    {% endif %}
+    <div><a class="button secondary" href="https://github.com/thewifininja/TACO/blob/main/docs/deployment.md#choose-an-upgrade-path">Upgrade guide</a></div>
+  {% else %}
+    {% if status.message %}<p role="status">{{ status.message }}</p>{% endif %}
+    {% if status.branch %}
+      <dl>
+        <dt>GitHub branch</dt><dd>{{ status.branch }}</dd>
+        <dt>{% if status.state == 'updated' %}Previous commit{% else %}Local commit{% endif %}</dt><dd><code>{{ status.current|slice:":12" }}</code></dd>
+        <dt>GitHub commit</dt><dd><code>{{ status.target|slice:":12" }}</code></dd>
+        {% if status.backup %}<dt>Database backup</dt><dd><code>{{ status.backup }}</code></dd>{% endif %}
+      </dl>
+    {% endif %}
+    {% if status.state == 'available' %}
+      <p>The upgrade briefly stops the web app and worker and backs up PostgreSQL before applying the update.</p>
+    {% elif status.state == 'maintenance' or status.state == 'recovery' %}
+      <p>Check the local status with <code>./scripts/upgrade-local.sh status</code>.</p>
+    {% endif %}
+    <div class="actions">
+      {% if can_check %}
+        <form method="post">{% csrf_token %}<button class="button secondary" name="action" value="check">Check GitHub</button></form>
+      {% endif %}
+      {% if status.state == 'available' %}
+        <form method="post">{% csrf_token %}<button class="button primary" name="action" value="apply">Install update</button></form>
+      {% endif %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

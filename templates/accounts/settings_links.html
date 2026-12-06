@@ -2,4 +2,5 @@
   <a class="button {% if settings_section == 'operators' %}primary{% else %}secondary{% endif %}" href="{% url 'operators' %}" {% if settings_section == 'operators' %}aria-current="page"{% endif %}>Operators</a>
   <a class="button {% if settings_section == 'email' %}primary{% else %}secondary{% endif %}" href="{% url 'email_settings' %}" {% if settings_section == 'email' %}aria-current="page"{% endif %}>Email</a>
   <a class="button {% if settings_section == 'delivery' %}primary{% else %}secondary{% endif %}" href="{% url 'psk_delivery_settings' %}" {% if settings_section == 'delivery' %}aria-current="page"{% endif %}>Wi-Fi delivery</a>
+  <a class="button {% if settings_section == 'updates' %}primary{% else %}secondary{% endif %}" href="{% url 'local_updates' %}" {% if settings_section == 'updates' %}aria-current="page"{% endif %}>Updates</a>
 </div>
