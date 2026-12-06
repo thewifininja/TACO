@@ -51,11 +51,33 @@ class SmtpSettings(models.Model):
     base_url = models.URLField(max_length=255, blank=True)
 
 
+class BackupDestination(models.Model):
+    class Protocol(models.TextChoices):
+        SFTP = "sftp", "SFTP"
+        SMB = "smb", "SMB 3"
+        FTPS = "ftps", "FTP over TLS (explicit)"
+        FTP = "ftp", "FTP (unencrypted connection)"
+
+    protocol = models.CharField(max_length=4, choices=Protocol.choices)
+    host = models.CharField(max_length=253)
+    port = models.PositiveIntegerField()
+    folder = models.CharField(max_length=255)
+    username = models.CharField(max_length=255)
+    host_key = models.CharField(max_length=4096, blank=True)
+    encrypted_password = models.BinaryField(editable=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("protocol", "host", "port", "folder"), name="backup_storage_location"),
+        ]
+
+
 class BackupSettings(models.Model):
     interval_hours = models.PositiveSmallIntegerField(default=0)
     next_at = models.DateTimeField(null=True)
     encrypted_passphrase = models.BinaryField(default=bytes, editable=False)
     recovery_paused = models.BooleanField(default=False)
+    destination = models.ForeignKey(BackupDestination, null=True, on_delete=models.PROTECT)
 
 
 class BackupJob(models.Model):
@@ -69,6 +91,7 @@ class BackupJob(models.Model):
     created_at = models.DateTimeField(default=timezone.now)
     finished_at = models.DateTimeField(null=True)
     scheduled = models.BooleanField(default=False)
+    destination = models.ForeignKey(BackupDestination, null=True, on_delete=models.PROTECT)
     status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED, db_index=True)
     encrypted_passphrase = models.BinaryField(default=bytes, editable=False)
     error = models.CharField(max_length=255, blank=True)

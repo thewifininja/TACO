@@ -12,6 +12,31 @@
   <form method="post">{% csrf_token %}<button class="button primary" name="action" value="resume">Resume background work</button></form>
 </section>
 {% endif %}
+<section class="card editor stack">
+  <h2>Backup destination</h2>
+  {% if config.destination %}
+    <p>Active destination <strong>{{ config.destination.host }}</strong> · {{ config.destination.get_protocol_display }} · {{ config.destination.folder }}</p>
+  {% elif external_destination %}
+    <p>Backups go to the folder configured by your deployment.</p>
+  {% else %}
+    <p>Backups go to this installation. Connect a remote server to keep a copy off this machine.</p>
+  {% endif %}
+  <details {% if destination.is_bound %}open{% endif %}>
+    <summary>{% if config.destination %}Change remote destination{% else %}Connect a remote server{% endif %}</summary>
+    <form class="stack" method="post">
+      {% csrf_token %}
+      <p class="muted">TACO checks that it can write, read, and remove a test file before saving. FTP without TLS sends the server login in cleartext.</p>
+      {{ destination.as_div }}
+      <button class="button primary" name="action" value="destination">Test and save destination</button>
+    </form>
+  </details>
+  {% if config.destination %}
+    <form method="post">
+      {% csrf_token %}
+      <button class="button secondary" name="action" value="disconnect">Disconnect and turn off schedule</button>
+    </form>
+  {% endif %}
+</section>
 <div class="actions">
   <form class="card editor stack" method="post">
     {% csrf_token %}
@@ -24,11 +49,6 @@
     {% csrf_token %}
     <h2>Scheduled backups</h2>
     {% if config.next_at %}<p>Next backup {{ config.next_at|date:"M j, Y H:i T" }}</p>{% endif %}
-    {% if external_destination %}
-      <p class="muted">Backups are stored in the destination configured by your deployment.</p>
-    {% else %}
-      <p class="muted">Backups are stored on this installation. Download copies to another system for disaster recovery.</p>
-    {% endif %}
     {{ schedule.as_div }}
     {% if config.interval_hours %}<p class="muted">Leave the passphrase blank to keep the saved one.</p>{% endif %}
     <button class="button secondary" name="action" value="schedule">Save schedule</button>
@@ -38,14 +58,15 @@
   <div class="section-heading"><h2>Recent backups</h2></div>
   <div class="table-scroll" role="region" aria-label="Recent backups" tabindex="0">
     <table>
-      <thead><tr><th scope="col">Requested</th><th scope="col">Mode</th><th scope="col">Status</th><th scope="col">Download</th></tr></thead>
+      <thead><tr><th scope="col">Requested</th><th scope="col">Mode</th><th scope="col">Destination</th><th scope="col">Status</th><th scope="col">Download</th></tr></thead>
       <tbody>
       {% for job in jobs %}
         <tr><td>{{ job.created_at|date:"M j, Y H:i T" }}</td><td>{{ job.scheduled|yesno:"Scheduled,Manual" }}</td>
+          <td>{% if job.destination %}{{ job.destination.host }} · {{ job.destination.folder }}{% else %}Deployment folder{% endif %}</td>
           <td>{{ job.get_status_display }}{% if job.error %}<br><span class="muted">{{ job.error }}</span>{% endif %}</td>
           <td>{% if job.status == "ready" %}<a class="button secondary" href="{% url 'backup_download' job.pk %}">Download</a>{% endif %}</td></tr>
       {% empty %}
-        <tr><td colspan="4" class="table-empty muted">No backups yet.</td></tr>
+        <tr><td colspan="5" class="table-empty muted">No backups yet.</td></tr>
       {% endfor %}
       </tbody>
     </table>

@@ -338,6 +338,19 @@ The same page can schedule daily or weekly backups. The worker encrypts each bac
 
 ### Store scheduled backups off the machine
 
+Native Python, Docker Compose, and Docker Desktop can connect directly to a backup server. Open **Settings → Backups → Connect a remote server** and choose a protocol. Enter the server, an existing folder, and a dedicated account with permission to create, read, rename, and delete files in that folder. TACO checks those permissions with a disposable test file before saving. After saving, select **Daily** and enter the backup passphrase under **Scheduled backups**. Use **Create backup** once to verify an encrypted archive appears on the server.
+
+| Protocol | Destination details |
+| --- | --- |
+| SFTP | Enter the server’s OpenSSH public host key from a trusted source, such as the server's `ssh_host_ed25519_key.pub` file. TACO uses password login and verifies the presented host key. |
+| SMB 3 | Set the folder to the share name and optional subfolder, such as `Backups/TACO`. For a domain account use `DOMAIN\backup-user`. The server must support SMB 3 encryption and NTLM authentication. |
+| FTP over TLS | Uses explicit TLS and verifies the server certificate against the operating system’s trusted roots. Allow the server’s passive data ports from TACO. |
+| FTP | Use for legacy servers on trusted networks. The archive is encrypted by TACO, while the server login and FTP commands travel in cleartext. |
+
+Manual and scheduled jobs both use the active destination. Each job keeps its original destination so its browser download continues to use that location after a change. If a remote write fails, TACO marks the job failed and reports it in Activity. Retry by creating another backup once the server is available. Apply retention rules on the server. The destination and its credentials are specific to the installation and must be set up again after recovery.
+
+### Use a host-mounted backup share
+
 On native Python, mount a writable backup share and export `TACO_BACKUP_DIR=/mnt/backups/taco` in the environment shared by the web app and directory worker. Restart both services to pick up the environment. On Docker Compose, mount the share on both services and set the same destination in each. The container user has UID `10001`.
 
 ```yaml

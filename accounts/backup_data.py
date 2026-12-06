@@ -15,12 +15,15 @@ from taco.recovery_keys import credential_key
 
 from .activity import record_activity
 from .backup_file import BackupError, decrypt, encrypt
-from .models import AdministratorSetup, BackupJob, BackupSettings
+from .models import AdministratorSetup, BackupDestination, BackupJob, BackupSettings
 from .smtp import password_key
 
 
 KEY_FIELDS = ("PSK_KEY_FILE", "DIRECTORY_KEY_FILE", "FORTIGATE_KEY_FILE")
-HOST_TABLES = {BackupJob._meta.db_table, BackupSettings._meta.db_table, "django_session"}
+HOST_TABLES = {
+    BackupDestination._meta.db_table, BackupJob._meta.db_table, BackupSettings._meta.db_table, "django_session",
+}
+HOST_MIGRATIONS = {("accounts", "0008_backup_destinations")}
 BOOTSTRAP_TABLES = {"accounts_administratorsetup", "django_content_type", "auth_permission"}
 
 
@@ -35,7 +38,9 @@ def portable_tables():
 def manifest(tables):
     return {
         "tables": tables,
-        "migrations": [list(migration) for migration in sorted(MigrationRecorder(connection).applied_migrations())],
+        "migrations": [
+            list(migration) for migration in sorted(MigrationRecorder(connection).applied_migrations().keys() - HOST_MIGRATIONS)
+        ],
     }
 
 

@@ -1,6 +1,7 @@
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
@@ -9,7 +10,8 @@ from django.utils import timezone
 
 from . import backups
 from .backup_file import BackupError, decrypt, encrypt
-from .models import BackupJob, BackupSettings
+from .backup_data import manifest, portable_tables
+from .models import BackupDestination, BackupJob, BackupSettings
 
 
 class BackupFileTests(SimpleTestCase):
@@ -62,6 +64,62 @@ class BackupSettingsTests(TestCase):
         self.assertIsNone(backups.claim())
         self.assertEqual(BackupJob.objects.count(), 1)
         self.assertGreater(BackupSettings.objects.get().next_at, timezone.now())
+
+    @patch("accounts.backup_views.test_destination")
+    def test_remote_destination_validates_before_saving_and_is_pinned_to_job(self, probe):
+        settings_url = reverse("backup_settings")
+        self.client.force_login(self.admin)
+        data = {
+            "action": "destination", "protocol": "smb", "host": "backup-nas",
+            "folder": r"archives\taco", "username": "backup", "password": "dummy-server-password",
+        }
+        probe.side_effect = BackupError("Cannot reach the share.")
+        response = self.client.post(settings_url, data)
+        self.assertContains(response, "Cannot reach the share.")
+        self.assertNotContains(response, data["password"])
+        self.assertFalse(BackupDestination.objects.exists())
+
+        probe.side_effect = None
+        self.assertRedirects(self.client.post(settings_url, data), settings_url)
+        config = BackupSettings.objects.get()
+        target = config.destination
+        self.assertEqual((target.port, target.folder), (445, "archives/taco"))
+        self.assertNotIn(data["password"].encode(), bytes(target.encrypted_password))
+        self.assertEqual(
+            backups.unseal(target.encrypted_password, context=backups.DESTINATION_CONTEXT), data["password"],
+        )
+        self.assertRedirects(
+            self.client.post(settings_url, {"action": "schedule", "interval": "24", "passphrase": "sample passphrase"}),
+            settings_url,
+        )
+        BackupSettings.objects.update(next_at=timezone.now())
+        job = backups.claim()
+        self.assertTrue(job.scheduled)
+        self.assertEqual(job.destination, target)
+        self.assertRedirects(self.client.post(settings_url, {**data, "host": "second-nas"}), settings_url)
+        self.assertEqual(BackupJob.objects.get(pk=job.pk).destination, target)
+        self.assertRedirects(self.client.post(settings_url, {"action": "disconnect"}), settings_url)
+        config.refresh_from_db()
+        self.assertEqual(config.interval_hours, 0)
+        self.assertIsNone(config.destination_id)
+
+    @patch("accounts.backup_views.test_destination")
+    def test_sftp_requires_host_key_and_keeps_operators_out(self, probe):
+        settings_url = reverse("backup_settings")
+        data = {
+            "action": "destination", "protocol": "sftp", "host": "backup-nas", "folder": "/backups",
+            "username": "backup", "password": "dummy-server-password",
+        }
+        self.client.force_login(self.operator)
+        self.assertEqual(self.client.post(settings_url, data).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.post(settings_url, data), "Enter a valid OpenSSH public host key")
+        probe.assert_not_called()
+
+    def test_destination_schema_is_excluded_from_portable_backups(self):
+        tables = portable_tables()
+        self.assertNotIn(BackupDestination._meta.db_table, tables)
+        self.assertNotIn(["accounts", "0008_backup_destinations"], manifest(tables)["migrations"])
 
     def test_restore_route_is_closed_after_setup(self):
         self.assertEqual(self.client.get(reverse("restore_backup"), secure=True).status_code, 404)

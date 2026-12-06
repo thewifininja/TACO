@@ -3,7 +3,7 @@ from hashlib import sha256
 from hmac import digest
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryFile
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -15,32 +15,38 @@ from django.views.decorators.debug import sensitive_variables
 from .activity import record_activity
 from .backup_data import create_backup
 from .backup_file import BackupError
+from .backup_storage import connect, remote_path, upload
 from .models import BackupJob, BackupSettings
 
 
 LOCK = 724631108
 CONTEXT = b"TACO backup scheduler v1"
+DESTINATION_CONTEXT = b"TACO backup storage credentials v1"
 
 
-def passphrase_cipher():
-    return AESGCM(digest(settings.SECRET_KEY.encode(), CONTEXT, sha256))
+def passphrase_cipher(context):
+    return AESGCM(digest(settings.SECRET_KEY.encode(), context, sha256))
 
 
 @sensitive_variables()
-def seal(passphrase):
+def seal(passphrase, *, context=CONTEXT):
     nonce = os.urandom(12)
-    return nonce + passphrase_cipher().encrypt(nonce, passphrase.encode(), CONTEXT)
+    return nonce + passphrase_cipher(context).encrypt(nonce, passphrase.encode(), context)
 
 
 @sensitive_variables()
-def unseal(value):
+def unseal(value, *, context=CONTEXT):
     data = bytes(value)
-    return passphrase_cipher().decrypt(data[:12], data[12:], CONTEXT).decode()
+    return passphrase_cipher(context).decrypt(data[:12], data[12:], context).decode()
+
+
+def archive_name(job):
+    stamp = job.created_at.strftime("%Y%m%dT%H%M%SZ")
+    return f"taco-{stamp}-{job.pk}.tacobak"
 
 
 def archive_path(job):
-    stamp = job.created_at.strftime("%Y%m%dT%H%M%SZ")
-    return settings.BACKUP_DIR / f"taco-{stamp}-{job.pk}.tacobak"
+    return settings.BACKUP_DIR / archive_name(job)
 
 
 @transaction.atomic
@@ -52,7 +58,10 @@ def claim():
     schedule = BackupSettings.objects.select_for_update().filter(pk=1, interval_hours__gt=0).first()
     now = timezone.now()
     if schedule and schedule.next_at and schedule.next_at <= now and not schedule.recovery_paused:
-        BackupJob.objects.create(scheduled=True, encrypted_passphrase=schedule.encrypted_passphrase)
+        BackupJob.objects.create(
+            scheduled=True, encrypted_passphrase=schedule.encrypted_passphrase,
+            destination_id=schedule.destination_id,
+        )
         schedule.next_at = now + timedelta(hours=schedule.interval_hours)
         schedule.save(update_fields=["next_at"])
     job = BackupJob.objects.filter(status=BackupJob.Status.QUEUED).order_by("created_at", "pk").first()
@@ -80,6 +89,30 @@ def write_archive(job):
             temporary.unlink(missing_ok=True)
 
 
+@sensitive_variables()
+def upload_archive(job):
+    destination = job.destination
+    with TemporaryFile(mode="w+b") as output:
+        create_backup(output, unseal(job.encrypted_passphrase))
+        output.seek(0)
+        with connect(destination, unseal(destination.encrypted_password, context=DESTINATION_CONTEXT)) as storage:
+            upload(storage, remote_path(destination, archive_name(job)), output)
+
+
+@sensitive_variables()
+def download_archive(job):
+    destination = job.destination
+    output = TemporaryFile(mode="w+b")
+    try:
+        with connect(destination, unseal(destination.encrypted_password, context=DESTINATION_CONTEXT)) as storage:
+            storage.get(remote_path(destination, archive_name(job)), output)
+        output.seek(0)
+    except BaseException:
+        output.close()
+        raise
+    return output
+
+
 def process_one():
     if connection.vendor != "postgresql":
         return False
@@ -92,7 +125,13 @@ def process_one():
             if not job:
                 return False
             try:
-                write_archive(job)
+                if job.destination_id:
+                    upload_archive(job)
+                else:
+                    write_archive(job)
+            except BackupError as error:
+                job.status = BackupJob.Status.FAILED
+                job.error = str(error)
             except (BackupError, OSError, InvalidTag, ValueError, DatabaseError):
                 job.status = BackupJob.Status.FAILED
                 job.error = "Could not create the backup. Check the destination, free space, and encryption keys."
