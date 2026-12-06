@@ -1,31 +1,89 @@
-# Deploy the TACO pilot
+# Deploy TACO with Docker Compose
 
-## Start with mock data
+- [Install a tagged image](#install-a-tagged-image)
+- [Configure the host and HTTPS](#configure-the-host-and-https)
+- [Configure operators and SMTP](#settings-and-operator-accounts)
+- [Connect Google Workspace](#connect-google-workspace)
+- [Set up the FortiGate](#set-up-a-fortigate)
+- [Run the first live pilot](#first-live-rollout)
+- [Operate, back up, upgrade, and recover](#operate-and-recover)
 
-Use a host with Docker Engine, the Compose plugin, and OpenSSL. From the repository root:
+## Install a tagged image
+
+Use a Linux host with Docker Engine, the Docker Compose plugin, Git, OpenSSL, and curl. Make sure the host has persistent storage for PostgreSQL and access to GitHub Container Registry. The bundled stack runs PostgreSQL 17. Before connecting live integrations, confirm that the host can reach Google Workspace, the FortiGate management addresses, and your SMTP relay. Wi-Fi recipients need a browser-reachable HTTPS address to open their delivery links.
+
+This example uses the published Phase 1 release candidate. Use the same tag for the deployment files and the container image. [TACO v0.1.0-rc.1](https://github.com/thewifininja/TACO/tree/v0.1.0-rc.1)
 
 ```sh
-cp .env.example .env
+git clone --depth 1 --branch v0.1.0-rc.1 https://github.com/thewifininja/TACO.git taco
+cd taco
+sed 's|^TACO_IMAGE=.*|TACO_IMAGE=ghcr.io/thewifininja/taco:v0.1.0-rc.1|' .env.example > .env
 ./scripts/init-secrets.sh
+docker compose config --quiet
+docker compose pull db web
+docker compose up -d --no-build --wait
+docker compose ps -a
+curl --fail --silent --show-error --cacert secrets/tls.crt https://localhost:8000/healthz/
+```
+
+For a private image, sign in to `ghcr.io` with package-read access before pulling. The `web` image is shared by the migration service and all three workers. The migration service should exit successfully, the web health check should return `OK`, and all workers should stay running.
+
+Open [TACO on localhost](https://localhost:8000) on the deployment host and trust the generated `secrets/tls.crt` certificate before entering credentials. Create the first administrator while the app uses direct HTTPS and the default loopback binding. Successful setup signs you in and closes the bootstrap screen permanently for that database.
+
+In **Remote User Sources**, select the sample source and run **Sync directory**. **View synced users** should show five sample identities. Keep the live integrations in preview mode while you verify setup.
+
+## Configure the host and HTTPS
+
+| Setting | Default and purpose |
+|---|---|
+| `TACO_IMAGE` | Use the exact published tag for deployments. `taco:local` is the source-build default. |
+| `TACO_BIND_IP` and `TACO_PORT` | Bind the web port to `127.0.0.1:8000` on the host. The container listens on port 8000. |
+| `TACO_ALLOWED_HOSTS` | Set the hostnames clients use, with commas between entries. The default serves localhost and `127.0.0.1`. |
+| `TACO_TLS_MODE` | Use `direct` for HTTPS in TACO or `proxy` for HTTPS terminated by a reverse proxy on the host. |
+| `TACO_TLS_HEALTH_HOST` | The default container health check validates the certificate for `localhost`. Use a name covered by your certificate when replacing it. |
+| `TACO_TRUSTED_ORIGINS` | Space-separated full origins for trusted browser requests, including HTTPS scheme and a nonstandard port when used. |
+
+| Service | Responsibility and dependencies |
+|---|---|
+| `db` | PostgreSQL on the private database network only. The `postgres` volume persists accounts, snapshots, credentials, settings, and audit history. |
+| `migrate` | One-shot database migrations. Web and workers wait for it to succeed. |
+| `web` | TACO pages, setup, health check, and test email. Web needs FortiGate management access for interactive discovery and approvals. |
+| `worker` | Directory sync, optional preparation of remote users, and snapshot compaction. It needs access to configured directory providers. |
+| `fortigate-worker` | Scheduled previews and opted-in PSK applies. It needs access to the configured management endpoints. |
+| `mail-worker` | Approval alerts and Wi-Fi delivery. It needs access to the SMTP relay. |
+
+Keep the Compose project name stable through upgrades. Compose derives the default from the checkout directory. Use a consistent `COMPOSE_PROJECT_NAME` in `.env` if you intend to move the checkout. Check the expected project and volume before starting a moved deployment.
+
+### Local HTTPS
+
+The generated self-signed certificate covers `localhost`, `127.0.0.1`, and `::1` for one year. Keep the private key in `secrets/`. To renew or install your own certificate, replace `secrets/tls.crt` and `secrets/tls.key` as a pair, configure the matching health-check hostname, then recreate the web container so Compose remounts the files. Use a complete server chain for a certificate issued by a CA.
+
+```sh
+docker compose up -d --no-build --force-recreate --wait web
+```
+
+### HTTPS for operators and Wi-Fi recipients
+
+After first-run setup, configure an HTTPS reverse proxy on the deployment host for the hostname recipients will use. Keep the TACO port bound to loopback. Set the following in `.env`, replacing the example hostname with the real one.
+
+```dotenv
+TACO_TLS_MODE=proxy
+TACO_BIND_IP=127.0.0.1
+TACO_PORT=8000
+TACO_ALLOWED_HOSTS=wifi.example.com
+TACO_TRUSTED_ORIGINS=https://wifi.example.com
+```
+
+Configure the proxy to forward requests to `http://127.0.0.1:8000`, preserve the external `Host`, and overwrite `X-Forwarded-Proto` with the actual request scheme. Put a certificate trusted by recipient devices on the proxy and apply the variables with `docker compose up -d --no-build --wait`. Verify `https://wifi.example.com/healthz/` and sign-in from a client on the intended network. Restrict administration to the intended networks and rate-limit sign-in at the proxy. Use the same reachable HTTPS origin as **TACO base URL** in **Settings → Email**.
+
+### Build from source for development
+
+Use the source build when changing code. Set `TACO_IMAGE=taco:local` in `.env`, build `web`, and start the stack from the resulting image.
+
+```sh
 docker compose build web
 docker compose up -d --no-build --wait
 ```
-
-Open [TACO on localhost](https://localhost:8000). On first startup, TACO prompts for an administrator username and password. Complete setup on the deployment host over direct HTTPS with the default loopback binding. Once the account is created, TACO signs you in and closes the setup screen permanently for this database. From **Remote User Sources**, open the sample source and select **Sync directory**. Refresh the status, then select **View synced users**. The sample snapshot contains five identities. Use **User Groups** to preview a remote group mapping, or **Infrastructure → Deployment policies** to preview a PSK sync.
-
-| Mapping | Default |
-|---|---|
-| Host to web | `127.0.0.1:8000` on the host maps to port `8000` in `web`. Set `TACO_PORT` to change the host port. |
-| Data | The `postgres` named volume holds accounts, directory revisions, and sync history across container replacements. |
-| Database connection | Only containers on the internal database network connect to `db:5432`. The Django processes use the `taco` database role. |
-| Secrets | Host files under `secrets/` are mounted into the services that need them. The initialization script makes each file readable by its service user while restricting the directory on the host. Treat the directory as private. |
-| Application image | Build the image once. Compose reuses it for `web`, `worker`, and `migrate`. The migration service runs and exits before the UI and worker start. |
-
-### HTTPS
-
-TACO serves HTTPS on port 8000 by default. Run `./scripts/init-secrets.sh` before upgrading an existing Compose deployment to create the missing certificate and key while preserving existing secrets. The generated certificate covers `localhost`, `127.0.0.1`, and `::1` for one year. Trust `secrets/tls.crt` in your browser for this host, and keep `secrets/tls.key` private. Command-line clients can verify the server with `curl --cacert secrets/tls.crt https://localhost:8000/healthz/`. To renew, replace the certificate and key as a pair and restart the web service. If you install your own certificate, set `TACO_TLS_HEALTH_HOST` to a name on that certificate if it does not cover localhost.
-
-For an HTTPS reverse proxy on the same host, finish first-run setup in direct mode. Then set `TACO_TLS_MODE=proxy`, leave the app bound to loopback, set `TACO_ALLOWED_HOSTS` to the public hostname, and set `TACO_TRUSTED_ORIGINS` to its full HTTPS origin. The proxy terminates TLS, forwards requests to the local HTTP upstream, preserves the external host, and overwrites `X-Forwarded-Proto` with the actual scheme. Replace the old `TACO_HTTPS` setting with `TACO_TLS_MODE`. Restrict access at the proxy or network layer and rate-limit sign-in before exposing the service to other networks.
 
 ## Manage local users
 
@@ -39,14 +97,14 @@ Local users are network identities. TACO operator sign-in uses separate administ
 
 Open **User Groups → Add group → Remote** and choose a named connection from **Remote User Sources**. The group starts empty. In the group editor, use **Membership mapping** to save a mapping from one imported group or OU. Review additions, removals, and retained members, then choose **Apply membership**. Use the pencil on a remote group row to return to its editor. A changed mapping or snapshot invalidates the previous preview. A failed sync or missing source selector blocks application and preserves applied membership.
 
-For a complete offline rehearsal, choose **Add source → Sample directory**, sync the new named connection, and use it for a remote group. Map `wifi-eligible@example.test` to get two eligible members. The built-in sample remains available for earlier demos. Membership application updates TACO’s group only. Key issuance for remote users is still a separate milestone.
+For an offline rehearsal, choose **Add source → Sample directory**, sync the new named connection, and use it for a remote group. Map `wifi-eligible@example.test` to get two eligible members. Membership application updates TACO’s group. Issue keys separately in **Remote Users**, or enable automatic key issuance in the named source’s sync settings.
 
 
 ## Dashboard
 
 TACO opens the **Dashboard** after sign-in for administrators and existing general operators. It shows each remote source’s latest sync status, last successful sync, and next scheduled sync. Administrators also see the latest FortiGate preview and next periodic drift check for each selected profile. Times use the browser’s local time.
 
-Use **Needs review** to open failed runs, pending membership mappings, and saved FortiGate previews with proposed changes or held removals. After a failed FortiGate preview, the last successful report remains available. Applying changes requires opening a fresh live FortiGate preview and approving the proposed action there.
+Use **Needs review** to open failed runs, pending membership mappings, paused automation, and saved FortiGate previews with proposed changes or held removals. After a failed FortiGate preview, the last successful report remains available. For manual applies, open a fresh live preview and approve the proposed action there.
 
 ## Activity
 
@@ -68,7 +126,7 @@ Administrators can review operator account changes, key reveals, and individual 
 
 ## SMTP and removal approval alerts
 
-Open **Settings → Email** and enter the SMTP host, port, connection security, sender, and recipient addresses. Select **STARTTLS** or **TLS from connection start** to match the server. Enter SMTP credentials if required. TACO encrypts the SMTP password using a key derived from the deployment's Django secret. Preserve that secret with the other recovery files.
+Open **Settings → Email** and enter the SMTP host, port, connection security, sender, and administrator recipient addresses. Match the relay's TLS mode. A relay configured for STARTTLS on port 587 requires **STARTTLS** in TACO. Use **TLS from connection start** for implicit TLS. Enter SMTP credentials if required. TACO encrypts the SMTP password using a key derived from the deployment's Django secret. Preserve that secret with the other recovery files.
 
 Set **TACO base URL** to the address recipients use to open the app. Save the settings, then select **Send test email** to test the saved configuration. Enable **Email administrators about removal holds** when ready. The web service needs SMTP access for the test and the worker needs it for automatic alerts.
 
@@ -117,7 +175,13 @@ The web service encrypts the uploaded JSON with `secrets/directory_key`. The wor
 
 Sync is customer-wide and fetches direct membership for every imported group. Large directories may hit the 30-minute import window. A failed connection keeps its last complete snapshot and leaves other connection histories untouched. A disabled connection retains its history and previous snapshot for review. Nested group membership is outside the current preview policy.
 
-Existing deployments can still use the environment-configured Google source and `compose.google.yaml`. Its history is shown under **Google Workspace (deployment)**. Connections created in the UI have their own histories.
+Use **Add source → Google Workspace** for named connections managed in the UI. An installation that provisions Google Workspace credentials outside TACO can use the optional `compose.google.yaml` override. Set `TACO_GOOGLE_CUSTOMER` and `TACO_GOOGLE_SUBJECT` in `.env`, put the matching service account JSON at `secrets/google-workspace.json`, and make it readable to the container service user within the private `secrets/` directory. This source appears under **Google Workspace (deployment)**.
+
+```sh
+chmod 0444 secrets/google-workspace.json
+docker compose -f compose.yaml -f compose.google.yaml config --quiet
+docker compose -f compose.yaml -f compose.google.yaml up -d --no-build --wait
+```
 
 
 ### Generate keys for remote users
@@ -138,7 +202,7 @@ The token is encrypted in PostgreSQL with `secrets/fortigate_key`. Back up the k
 
 In **Infrastructure**, choose **Deployment policies** for a FortiGate. The list shows policies for its selected profile. To test room for new keys, open the **Capacity planning** link and load a saved policy; enter a hypothetical new-key count to test capacity. **Edit** changes the saved policy. Changing preview inputs applies only to that preview. If a fresh scan no longer returns an approved MPSK group, review the saved policy before previewing again.
 
-Policies are bound to the original management address, VDOM, and profile. They store deployment intent for review. Remote credential issuance and PSK provisioning remain separate milestones.
+Policies are bound to the original management address, VDOM, and profile. Issue keys for users, then review the policy's proposed placement before applying changes or enabling automated applies.
 
 ### Preview policy matches
 
@@ -146,7 +210,7 @@ Set a **Priority** on each policy. Lower numbers win among policies for the same
 
 ### Preview a FortiGate profile
 
-Open **Preview PSK sync** to see changes for the selected FortiGate profile across all deployment policies. Search by user, MPSK group, or entry name, or filter by result and policy. Use **Refresh preview** to check FortiGate again. For a remote policy, first apply the source mapping under **User Groups**. Only applied members with a stored key and a current successful sync qualify. TACO reads live inventory once for the preview, resolves overlapping policies, and allocates available slots in policy priority order against shared profile capacity. Each row shows the proposed action, destination, and effective key limit. A matching key name is evidence for review. The preview compares the VLAN and client limit and never reads the local passphrase or changes FortiGate.
+Open **Preview PSK sync** to see changes for the selected FortiGate profile across all deployment policies. Search by user, MPSK group, or entry name, or filter by result and policy. Use **Refresh preview** to check FortiGate again. For a remote policy, make sure the source mapping is current. Apply it in **User Groups** or let an automated source sync apply it. Applied members with a stored key and a current successful sync qualify. TACO reads live inventory once for the preview, resolves overlapping policies, and allocates available slots in policy priority order against shared profile capacity. Each row shows the proposed action, destination, and effective key limit. Review a matching name before confirming ownership. The preview uses inventory metadata such as VLAN and client limit.
 
 ### Schedule a read-only preview
 
@@ -180,7 +244,7 @@ Keep a database backup and its matching secrets before upgrading or enabling pro
 
 In **Remote User Sources**, open **Sync details** for a named source, then choose **Schedule sync**. The schedule starts off. Choose a frequency and save to run the first sync after one interval. A disabled source pauses scheduled syncs, and an existing queued or running sync covers an interval that becomes due.
 
-A successful sync queues a preview if it changes the proposed group membership or the identity details used by a FortiGate policy. Unchanged imports preserve the current applied mapping. Group membership updates still require review and application in **User Groups**, which queues another preview when those changes take effect. Local user, key, and deployment policy edits can also queue previews. A failed sync keeps the last good snapshot and blocks removal proposals based on that source.
+A successful sync queues previews for affected profiles. With automatic preparation enabled, TACO applies saved group mappings and issues missing keys before publishing the sync. With preparation off, review and apply mapping changes in **User Groups**. Unchanged imports preserve the current mapping. Local user, key, and deployment policy edits can also queue previews. A failed sync keeps the last good snapshot and blocks removal proposals based on that source.
 
 ### Apply a new remote MPSK group
 
@@ -208,7 +272,7 @@ In **Infrastructure**, open the FortiGate’s **MPSK profile** using its edit bu
 
 Review the list and choose **Approve and apply all listed removals**. The approval is tied to the operator, exact plan, thresholds, and live inventory. It expires after ten minutes. If any of those inputs change, open a fresh preview before approving. TACO checks the resulting inventory and audits each verified removal. If FortiGate returns an ambiguous result, inspect live inventory before issuing a new approval.
 
-Choose **Unlimited** to turn off both thresholds for the selected profile. The count and percentage values are saved for when you turn Unlimited off. Removals then use the normal per-key approval flow.
+Choose **Unlimited** to turn off both thresholds for new removal plans on the selected profile. TACO saves the previous values, and existing automatic holds still require operator review. When automatic applies are enabled, eligible removals without a hold can proceed unattended.
 
 ### Check one local key for the FortiGate lab
 
@@ -231,8 +295,78 @@ On **Infrastructure → Offline capacity planning**, upload that inventory and c
 
 ## Operate and recover
 
-- If you lose access to the administrator account, use `docker compose exec web python manage.py changepassword <username>` on the deployment host. If every administrator was deleted, create one with `docker compose exec web python manage.py createsuperuser`.
-- Run `docker compose ps` to see service status and `docker compose logs --tail=100 worker web migrate` for troubleshooting. Use the same `-f` arguments on installations with the Google override. Sync errors appear in the custom UI.
-- Use `docker compose down` to stop the stack while retaining the database. The `--volumes` flag deletes the database volume.
-- Before upgrades, make a logical backup with `docker compose exec -T db pg_dump -U postgres -d taco -Fc > taco.dump`. Treat it as private and back up the secret files and Compose settings separately with restricted access. Test recovery on a fresh deployment before relying on a backup. Initialize the target database with matching credentials, stop web and worker, and restore the backup into an empty database from the same PostgreSQL major version before restarting TACO.
-- For tagged builds, the repository's GitHub workflow verifies the Compose stack and publishes `ghcr.io/thewifininja/taco:<tag>`. Once the tag is published, set `TACO_IMAGE` to the full tag and use `docker compose pull web db` followed by `docker compose up -d --no-build --wait`. For a private package, authenticate to GHCR with appropriate package-read access. The Compose files, database initialization script, secret initialization script, and example environment file are deployable separately from the source.
+### Daily checks and troubleshooting
+
+```sh
+docker compose ps -a
+docker compose logs --tail=100 web migrate
+docker compose logs --tail=100 worker fortigate-worker mail-worker
+```
+
+Use the same Compose files and project name for every command. Deployments that use the optional Google override should include `-f compose.yaml -f compose.google.yaml` on each command. Enable the Docker service at host boot if the installation should come back automatically. The database, web app, and workers use the Compose restart policy. The migration service is a one-shot job.
+
+| Symptom | Check |
+|---|---|
+| Web or workers fail to start | Inspect `migrate` and `db` logs. Check that the matching secret files are readable inside the relevant service and that the Compose project is using the intended volume. |
+| First administrator setup is blocked | Open the app from the host over direct HTTPS with the default loopback binding. An initialized database uses normal sign-in. |
+| Browser rejects the hostname, certificate, or form submission | Check DNS and certificate names, `TACO_ALLOWED_HOSTS`, `TACO_TRUSTED_ORIGINS`, and forwarded host and scheme. Test from the same network as recipients. |
+| Directory sync fails | Read the run error and confirm the delegated identity, numeric service account ID, granted scopes, and network access. TACO retains the last complete snapshot. |
+| FortiGate scan or apply fails | Verify the target address, VDOM, certificate, API permissions, selected profile, and available capacity. If an apply is paused, compare current inventory and recorded ownership before using **Resume automation**. |
+| Test email fails or a Wi-Fi link fails to open | Check the relay port and TLS mode, saved credentials, and recipient-accessible HTTPS base URL. Check **Recent deliveries** and `mail-worker` logs before resending. |
+
+To recover a known administrator password from the deployment host, run `docker compose exec web python manage.py changepassword operator-name` with the account's username. To create a replacement full administrator if no active one remains, run `docker compose exec web python manage.py createsuperuser`.
+
+Use `docker compose stop` to stop containers and keep their state, or `docker compose down` to remove containers and retain the database volume. Adding `--volumes` deletes the database volume.
+
+### Back up the deployment
+
+Record the running image tag and Compose project name. Save the database dump, `.env`, and any Compose overrides. Back up the original secret files to restricted storage separate from the database dump.
+
+```sh
+umask 077
+backup_dir="$HOME/taco-backups/$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$backup_dir"
+docker compose exec -T db pg_dump --username=postgres --dbname=taco --format=custom > "$backup_dir/taco.dump"
+test -s "$backup_dir/taco.dump"
+cp -p .env "$backup_dir/deployment.env"
+```
+
+Preserve `django_key`, `psk_key`, `directory_key`, and `fortigate_key` with the backup so TACO can verify or decrypt its stored data. Also preserve the database passwords and any optional Google JSON credentials. Preserve the TLS certificate and private key if clients rely on that certificate. Keep backups, passwords, and private keys out of Git. Treat `.env` and local overrides as private configuration.
+
+### Upgrade a tagged deployment
+
+1. Review the release notes and backup instructions. Pause automatic writes and delivery through Settings and wait for any active controller work to finish. Stop the writer services before taking your pre-upgrade backup.
+
+   ```sh
+   docker compose stop -t 90 web worker fortigate-worker mail-worker
+   ```
+
+2. From a tagged deployment checkout, fetch and switch to the desired release's deployment files. Keep the same Compose project name, `.env`, `secrets/`, and volume. Update `TACO_IMAGE` in `.env` to the matching tag. Run the secret initialization script to add any newly required files. It preserves existing files.
+
+   ```sh
+   git fetch --tags origin
+   git switch --detach RELEASE_TAG
+   ./scripts/init-secrets.sh
+   docker compose config --quiet
+   docker compose pull db web
+   docker compose up -d --no-build --wait
+   docker compose ps -a
+   ```
+
+3. Verify HTTPS sign-in, the migration result, a representative source sync, a fresh preview, and test SMTP as applicable. Resume only the profiles and delivery settings that should run.
+
+To roll back after a schema upgrade, restore the pre-upgrade database and its matching secrets with the previous image and Compose files. Review current FortiGate inventory before resuming writes because database recovery cannot reverse changes already made on a controller.
+
+### Restore or rehearse recovery
+
+Use the matching release files and original secrets. Start with an empty database volume on the same PostgreSQL major version. For a rehearsal, use a separate checkout, a distinct project name, and an unused host port. The example launches the web service alone for verification and leaves all background workers stopped.
+
+```sh
+backup=/path/to/taco.dump
+docker compose -p taco-recovery up -d --wait db
+docker compose -p taco-recovery exec -T db pg_restore --username=postgres --dbname=taco --exit-on-error < "$backup"
+TACO_PORT=8001 docker compose -p taco-recovery up -d --no-build --wait web
+docker compose -p taco-recovery ps -a
+```
+
+Use the recovery hostname and matching certificate settings for the web check. Verify sign-in, directory state, policy mappings, and that a dummy or designated recovery key decrypts with the restored secret. If restoring production, review or cancel pending deliveries and alerts, compare saved placements with a live read-only preview, and verify enabled automation settings before starting the workers. Start the normal project only after checking the restored state and removing any isolated verification instance from the production route.

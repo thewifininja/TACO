@@ -4,27 +4,20 @@ Trusted Access and Credential Orchestration is a self-hosted application for tur
 
 TACO supports scheduled directory sync, scoped operators, group and OU mappings, FortiGate previews, and opt-in provisioning with removal approval holds. Administrators can deliver verified keys through emailed one-time HTTPS links. The install starts with a sample directory, so you can test the UI before connecting real infrastructure.
 
-## Run locally
+## Deploy with Docker Compose
 
-From a new workstation, clone the repository and open it:
-
-```sh
-git clone https://github.com/thewifininja/TACO.git
-cd TACO
-```
-
-For a fresh installation with Docker Engine and the Compose plugin installed:
+For a fresh Linux host with Docker Engine, Compose, Git, OpenSSL, and curl, use the matching release files and prebuilt container.
 
 ```sh
-cp .env.example .env
+git clone --depth 1 --branch v0.1.0-rc.1 https://github.com/thewifininja/TACO.git taco
+cd taco
+sed 's|^TACO_IMAGE=.*|TACO_IMAGE=ghcr.io/thewifininja/taco:v0.1.0-rc.1|' .env.example > .env
 ./scripts/init-secrets.sh
-docker compose build web
+docker compose pull db web
 docker compose up -d --no-build --wait
 ```
 
-Open [TACO on localhost](https://localhost:8000) and create the administrator account. The setup script generates a self-signed certificate at `secrets/tls.crt`. Trust that local certificate in your browser before signing in. Once signed in, open the sample source under **Remote User Sources** and select **Sync directory**. The [deployment guide](docs/deployment.md) covers certificate setup, service and storage mappings, Google setup, and the pilot workflow.
-
-To move an existing installation, use the [recovery instructions](docs/deployment.md#operate-and-recover) with your PostgreSQL backup, matching secret files, and local Compose configuration.
+Open [TACO on localhost](https://localhost:8000) from the deployment host. Trust the generated `secrets/tls.crt` certificate before creating the first administrator. See the full guide for recipient-accessible HTTPS, Google Workspace, FortiGate, SMTP, the first live rollout, and backup and recovery. [Docker Compose deployment guide](docs/deployment.md)
 
 - [Architecture and pilot scope](docs/architecture.md)
 - [Progress and handoff](docs/continuity.md)
