@@ -37,6 +37,10 @@ services:
     image: ${DESKTOP_PLUGIN_IMAGE}
     entrypoint: ["taco-init-storage"]
     command: []
+    # Docker Desktop supplies a restart policy when the extension omits one.
+    deploy:
+      restart_policy:
+        condition: none
     network_mode: none
     volumes:
       - keys:/run/taco-storage
@@ -66,6 +70,9 @@ services:
   migrate:
     <<: *application
     command: ["python", "manage.py", "migrate", "--noinput"]
+    deploy:
+      restart_policy:
+        condition: none
     depends_on:
       db:
         condition: service_healthy
