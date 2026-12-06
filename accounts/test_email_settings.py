@@ -60,6 +60,17 @@ class EmailSettingsTests(TestCase):
             self.assertNotContains(failed, "raw relay detail")
         self.assertTrue(OperatorActivity.objects.filter(action="Test email failed", status="failed").exists())
 
+    def test_key_delivery_can_configure_relay_without_a_base_url(self):
+        self.client.force_login(self.admin)
+        data = {**self.settings_data, "base_url": "", "recipients": "", "enabled": ""}
+        self.assertRedirects(self.client.post(self.url, data), self.url)
+        config = SmtpSettings.objects.get(pk=1)
+        self.assertEqual(config.base_url, "")
+        self.assertEqual(config.recipients, [])
+        response = self.client.post(self.url, {**data, "enabled": "on"})
+        self.assertContains(response, "Enter the address to use in removal alert links.")
+        self.assertContains(response, "Enter at least one administrator email address for removal alerts.")
+
     def test_email_settings_and_test_delivery_are_administrator_only(self):
         staff = get_user_model().objects.create_user("regular-staff", is_staff=True)
         self.client.force_login(staff)

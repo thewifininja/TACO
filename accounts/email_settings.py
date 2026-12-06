@@ -23,12 +23,12 @@ class SmtpForm(forms.ModelForm):
     port = forms.IntegerField(min_value=1, max_value=65535, initial=587)
     password = forms.CharField(required=False, max_length=1024, strip=False, widget=forms.PasswordInput)
     recipients = forms.CharField(
-        label="Removal alert recipients", max_length=4096, widget=forms.Textarea(attrs={"rows": 3}),
-        help_text="Enter administrator email addresses, separated by commas or new lines.",
+        label="Administrator email addresses", max_length=4096, required=False, widget=forms.Textarea(attrs={"rows": 3}),
+        help_text="Used for removal alerts and test emails. Separate addresses with commas or new lines.",
     )
     base_url = forms.URLField(
-        label="TACO base URL", max_length=255, assume_scheme="https",
-        help_text="Use the address administrators open in their browsers. TACO uses this address in email links.",
+        label="TACO base URL", max_length=255, assume_scheme="https", required=False,
+        help_text="Required for removal alert links. Use the address administrators open in their browsers.",
     )
     enabled = forms.BooleanField(label="Email administrators about removal holds", required=False)
 
@@ -49,6 +49,8 @@ class SmtpForm(forms.ModelForm):
 
     def clean_base_url(self):
         value = self.cleaned_data["base_url"]
+        if not value:
+            return ""
         url = urlsplit(value)
         if url.scheme not in {"https", "http"} or url.username or url.password or url.query or url.fragment:
             raise forms.ValidationError("Enter an HTTP or HTTPS base URL without credentials, query, or fragment.")
@@ -56,8 +58,6 @@ class SmtpForm(forms.ModelForm):
 
     def clean_recipients(self):
         recipients = [address.strip() for address in re.split(r"[,\n]", self.cleaned_data["recipients"]) if address.strip()]
-        if not recipients:
-            raise forms.ValidationError("Enter at least one administrator email address.")
         for address in recipients:
             validate_email(address)
         return list(dict.fromkeys(recipients))
@@ -71,6 +71,11 @@ class SmtpForm(forms.ModelForm):
             self.instance.encrypted_password and auth == self.saved_auth
         ):
             self.add_error("password", "Enter the SMTP password for this connection.")
+        if data.get("enabled"):
+            if data.get("recipients") == []:
+                self.add_error("recipients", "Enter at least one administrator email address for removal alerts.")
+            if data.get("base_url") == "":
+                self.add_error("base_url", "Enter the address to use in removal alert links.")
         return data
 
 
@@ -114,8 +119,8 @@ def email_settings(request):
 def email_test(request):
     require_administrator(request)
     config = SmtpSettings.objects.filter(pk=1).first()
-    if config is None:
-        messages.error(request, "Save your email settings before sending a test.")
+    if config is None or not config.recipients:
+        messages.error(request, "Save email settings with at least one administrator address before sending a test.")
         return redirect("email_settings")
     try:
         smtp.send(config, "TACO email test", "TACO can reach the configured mail server.", config.recipients)

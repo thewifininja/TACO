@@ -8,11 +8,12 @@
 - [Connect Google Workspace](#connect-google-workspace)
 - [Set up the FortiGate](#set-up-a-fortigate)
 - [Run the first live pilot](#first-live-rollout)
+- [Choose an upgrade path](#choose-an-upgrade-path)
 - [Operate, back up, upgrade, and recover](#operate-and-recover)
 
 ## Install a tagged image
 
-Use a Linux host with Docker Engine, the Docker Compose plugin, Git, OpenSSL, and curl. Make sure the host has persistent storage for PostgreSQL and access to GitHub Container Registry. The bundled stack runs PostgreSQL 17. Before connecting live integrations, confirm that the host can reach Google Workspace, the FortiGate management addresses, and your SMTP relay. Wi-Fi recipients need a browser-reachable HTTPS address to open their delivery links.
+Use a Linux host with Docker Engine, the Docker Compose plugin, Git, OpenSSL, and curl. Make sure the host has persistent storage for PostgreSQL and access to GitHub Container Registry. The bundled stack runs PostgreSQL 17. Before connecting live integrations, confirm that the host can reach Google Workspace, the FortiGate management addresses, and your SMTP relay.
 
 This example uses the published Phase 1 release candidate. Use the same tag for the deployment files and the container image. [TACO v0.1.0-rc.1](https://github.com/thewifininja/TACO/tree/v0.1.0-rc.1)
 
@@ -93,9 +94,9 @@ The generated self-signed certificate covers `localhost`, `127.0.0.1`, and `::1`
 docker compose up -d --no-build --force-recreate --wait web
 ```
 
-### HTTPS for operators and Wi-Fi recipients
+### HTTPS for operators
 
-After first-run setup, configure an HTTPS reverse proxy on the deployment host for the hostname recipients will use. Keep the TACO port bound to loopback. Set the following in `.env`, replacing the example hostname with the real one.
+After first-run setup, configure an HTTPS reverse proxy on the deployment host for the hostname operators will use. Keep the TACO port bound to loopback. Set the following in `.env`, replacing the example hostname with the real one.
 
 ```dotenv
 TACO_TLS_MODE=proxy
@@ -105,7 +106,7 @@ TACO_ALLOWED_HOSTS=wifi.example.com
 TACO_TRUSTED_ORIGINS=https://wifi.example.com
 ```
 
-Configure the proxy to forward requests to `http://127.0.0.1:8000`, preserve the external `Host`, and overwrite `X-Forwarded-Proto` with the actual request scheme. Put a certificate trusted by recipient devices on the proxy and apply the variables with `docker compose up -d --no-build --wait`. Verify `https://wifi.example.com/healthz/` and sign-in from a client on the intended network. Restrict administration to the intended networks and rate-limit sign-in at the proxy. Use the same reachable HTTPS origin as **TACO base URL** in **Settings → Email**.
+Configure the proxy to forward requests to `http://127.0.0.1:8000`, preserve the external `Host`, and overwrite `X-Forwarded-Proto` with the actual request scheme. Put a certificate trusted by operator devices on the proxy and apply the variables with `docker compose up -d --no-build --wait`. Verify `https://wifi.example.com/healthz/` and sign-in from a client on the intended network. Restrict administration to the intended networks and rate-limit sign-in at the proxy. If removal approval alerts are enabled, set **TACO base URL** in **Settings → Email** to the same HTTPS origin.
 
 ### Build from source for development
 
@@ -165,13 +166,15 @@ When a live or scheduled FortiGate preview exceeds a profile's removal threshold
 
 ### Deliver a key by email
 
-Configure **Settings → Email** first. Its HTTPS base URL must be reachable by recipients and use a certificate they trust. In **Settings → Wi-Fi delivery**, edit the subject and message, use **Preview**, save the template, and send a test to the configured administrator addresses. The test uses a dummy link. Enable Wi-Fi delivery once the test is successful.
+Configure the SMTP relay in **Settings → Email** and enter at least one administrator address for test emails. Wi-Fi email delivery can use a local TACO installation with an empty **TACO base URL**. Removal approval alerts still need a URL for their operator links.
 
-To send one key, open a local or remote user's key editor and choose **Send Wi-Fi key**. Review the deployed profile and the recipient's current directory email address, then queue the email. TACO requires a verified placement of the current key. **Recent deliveries** reports when the SMTP relay accepted the message and when the recipient retrieved it.
+In **Settings → Wi-Fi delivery**, edit the subject and plain-text body, and optionally provide a styled HTML body with inline CSS. Use `${name}` for the recipient and `${key}` for the passphrase. **Preview** uses sample values. Save the template, then use **Send test email** to check its rendering in your mail client. The test sends a sample passphrase to the administrator addresses.
 
-For automatic onboarding, select **Email newly deployed remote users their Wi-Fi key link** on a remote deployment policy. A confirmed placement queues the first email for that remote key. Further placements on other FortiGates do not queue additional emails. Scheduled previews, imported users without a deployment, and later key replacements do not send onboarding mail. Use an individual send for a replacement or an expired link.
+To send one key, open a local or remote user's key editor and choose **Send Wi-Fi key**. Review the deployed profile and current email address, then queue the message. TACO checks the verified placement, current revision, and recipient before decrypting the passphrase for SMTP. **Recent deliveries** records relay acceptance, and Activity records the outcome without logging the passphrase.
 
-The email contains a one-time HTTPS link that expires after 48 hours. The recipient presses **Show Wi-Fi key** to retrieve it. An expired link, an obsolete revision, or a user who loses access cannot reveal the key. Disabling delivery cancels the remaining queued emails and revokes unused links. Keep the deployment's Django secret when restoring a backup so signing and encrypted configuration remain consistent.
+Automatic first-time email remains a per-policy option for verified new remote keys. A delivered passphrase remains in the recipient’s mailbox and has the same lifetime as the deployed Wi-Fi key. Disabling delivery cancels pending sends. Replace the deployed key to invalidate a passphrase already emailed.
+
+When upgrading from the retrieval-link implementation, review and re-enable delivery in Settings. The migration preserves the subject and custom plain-text wording, replaces the link placeholder with the passphrase placeholder, and cancels old pending emails. Review any custom retrieval instructions before resending. Previously issued retrieval links stop working after the upgrade.
 
 The Compose mail worker handles delivery and removal alerts separately from provider sync and FortiGate operations. If SMTP delivery fails or its outcome is uncertain, review the relay and queue an explicit resend.
 
@@ -267,7 +270,7 @@ Run the synthetic PostgreSQL scale test from a configured development shell with
 
 ### First live rollout
 
-Start with a single existing profile and a small, known group. Verify a successful source sync, current mappings, ownership, capacity, and a clean preview before enabling automatic applies. Test the SMTP relay and open a dummy delivery link from a recipient device using the configured HTTPS address. Verify a real Wi-Fi association and VLAN for the pilot, and confirm a controlled removal hold sends the expected administrator notification. Review at least one scheduled sync and drift check before adding other profiles.
+Start with a single existing profile and a small, known group. Verify a successful source sync, current mappings, ownership, capacity, and a clean preview before enabling automatic applies. Send a sample Wi-Fi email through the SMTP relay and verify its formatting in a mail client. Verify a real Wi-Fi association and VLAN for the pilot, and confirm a controlled removal hold sends the expected administrator notification. Review at least one scheduled sync and drift check before adding other profiles.
 
 Keep a database backup and its matching secrets before upgrading or enabling production automation. The container release workflow checks a clean install, PostgreSQL upgrade and restore, and restart with the application state preserved. Use versioned release image tags with the matching Compose file for production upgrades.
 
@@ -340,10 +343,10 @@ Use the same Compose files and project name for every command. Deployments that 
 |---|---|
 | Web or workers fail to start | Inspect `migrate` and `db` logs. Check that the matching secret files are readable inside the relevant service and that the Compose project is using the intended volume. |
 | First administrator setup is blocked | Open the app from the host over direct HTTPS with the default loopback binding. An initialized database uses normal sign-in. |
-| Browser rejects the hostname, certificate, or form submission | Check DNS and certificate names, `TACO_ALLOWED_HOSTS`, `TACO_TRUSTED_ORIGINS`, and forwarded host and scheme. Test from the same network as recipients. |
+| Browser rejects the hostname, certificate, or form submission | Check DNS and certificate names, `TACO_ALLOWED_HOSTS`, `TACO_TRUSTED_ORIGINS`, and forwarded host and scheme. Test from the same network as operators. |
 | Directory sync fails | Read the run error and confirm the delegated identity, numeric service account ID, granted scopes, and network access. TACO retains the last complete snapshot. |
 | FortiGate scan or apply fails | Verify the target address, VDOM, certificate, API permissions, selected profile, and available capacity. If an apply is paused, compare current inventory and recorded ownership before using **Resume automation**. |
-| Test email fails or a Wi-Fi link fails to open | Check the relay port and TLS mode, saved credentials, and recipient-accessible HTTPS base URL. Check **Recent deliveries** and `mail-worker` logs before resending. |
+| Test email or Wi-Fi delivery fails | Check the relay port, TLS mode, sender, saved credentials, and recipient address. Check **Recent deliveries** and `mail-worker` logs before resending. |
 
 To recover a known administrator password from the deployment host, run `docker compose exec web python manage.py changepassword operator-name` with the account's username. To create a replacement full administrator if no active one remains, run `docker compose exec web python manage.py createsuperuser`.
 
@@ -363,6 +366,29 @@ cp -p .env "$backup_dir/deployment.env"
 ```
 
 Preserve `django_key`, `psk_key`, `directory_key`, and `fortigate_key` with the backup so TACO can verify or decrypt its stored data. Also preserve the database passwords and any optional Google JSON credentials. Preserve the TLS certificate and private key if clients rely on that certificate. Keep backups, passwords, and private keys out of Git. Treat `.env` and local overrides as private configuration.
+
+### Choose an upgrade path
+
+| Installation | How to upgrade |
+|---|---|
+| Local Python checkout | Stop the running web and worker processes, back up PostgreSQL and the original secrets, update the checkout and dependencies, run migrations, then restart both processes. |
+| Docker Compose with published images | Use the [matching tagged deployment files and image](#upgrade-a-tagged-deployment). |
+| Docker Compose built from source | Follow the tagged deployment backup and verification steps. After updating the checkout, run `docker compose build web` with `TACO_IMAGE=taco:local`, then `docker compose up -d --no-build --wait`. |
+| Docker Desktop extension | Back up the database and key volumes, then open the new installer link and choose **Update**. Docker Desktop reuses both volumes. **Uninstall** can remove both volumes. |
+
+#### Upgrade a local Python checkout
+
+1. Record the running commit or tag. Pause writes and email delivery, allow active jobs to finish, and stop the web app and all workers using the service or launcher that started them. Leave PostgreSQL running to take the backup.
+2. Use your local PostgreSQL connection to save a custom-format `pg_dump`. Keep the dump and a restricted backup of the matching `.env.dev` or equivalent configuration, original encryption keys, and local TLS material. Update to the target commit or tag while keeping the same database and key paths.
+3. Activate the existing virtual environment or recreate it if the target version requires a different Python version. Load the same environment as the running service, then run the following from the updated checkout.
+
+   ```sh
+   python -m pip install -r requirements.txt
+   python manage.py migrate --noinput
+   python manage.py collectstatic --noinput
+   ```
+
+4. Restart the web app and workers. On a checkout already using the workstation helper, use `./secrets/dev/start` after stopping the old processes. Verify HTTPS sign-in, the dashboard, and a sample email before re-enabling automation. If the update changed the schema and must be rolled back, restore the matching pre-upgrade database and keys with the previous code.
 
 ### Upgrade a tagged deployment
 
@@ -404,7 +430,7 @@ Use the recovery hostname and matching certificate settings for the web check. V
 
 ## Mirror releases to Docker Hub
 
-Create the public repository `thewifininja/taco` in Docker Hub for search visibility. Create a Docker Hub token with repository write access and store it as the GitHub Actions repository secret `DOCKERHUB_TOKEN`. The tagged release workflow publishes one tag for both AMD64 and ARM64 to GHCR and mirrors it to Docker Hub when the secret is configured. Keep the token out of source files and chat. [Docker Hub repository setup](https://docs.docker.com/docker-hub/repos/create/) · [GitHub Actions credentials](https://docs.docker.com/build/ci/github-actions/)
+Create the public repository `thewifininja/taco` in Docker Hub for search visibility. Create a Docker Hub token with repository write access and store it as the GitHub Actions repository secret `DOCKERHUB_TOKEN`. The tagged release workflow publishes one tag for both AMD64 and ARM64 to GHCR and mirrors it to Docker Hub when the secret is configured. GitHub publishes the Release after the image publication jobs succeed. Keep the token out of source files and chat. [Development release workflow](../CONTRIBUTING.md#versions-and-releases) · [Docker Hub repository setup](https://docs.docker.com/docker-hub/repos/create/) · [GitHub Actions credentials](https://docs.docker.com/build/ci/github-actions/)
 
 To mirror the original single-architecture release candidate manually, log in to Docker Hub with your token at the Docker password prompt, then copy the image using the same tag.
 

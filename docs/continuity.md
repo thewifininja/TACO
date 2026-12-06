@@ -146,6 +146,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-05 | Added a one-command Docker Desktop launcher with persistent storage. | Verified HTTPS startup, a test account and keys surviving container recreation, and rejection when reopening the volume from a different setup folder. |
 | 2026-12-05 | Published a Docker Desktop extension with automatic builds on development pushes. | Verified Docker Hub publication, first-run HTTPS, key decryption after container recreation, rejection when the key volume is missing, and retention of an account across a Docker Desktop extension update. Docker Desktop adds a restart policy unless the one-time init and migration services declare one. Use Update to retain volumes, and back up both volumes before uninstalling. |
 | 2026-12-05 | Added native AMD64 and ARM64 Docker builds. | The Desktop and tagged release workflows test each architecture on its own runner before publishing shared tags. Docker Desktop selects the app image matching the host. |
+| 2026-12-05 | Added direct Wi-Fi email delivery and documented automatic release publishing and upgrades. | Verified the actual multipart SMTP message with dummy passphrases, HTML previews, and delivery without a base URL. The PostgreSQL upgrade preserved custom wording and sent history, canceled pending delivery, and turned off delivery for administrator review. The 129-test suite completed on SQLite and PostgreSQL, with one skipped test on each. |
 
 ## Workstation development
 

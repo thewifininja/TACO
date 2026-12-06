@@ -4,7 +4,7 @@ from secrets import token_bytes
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
-from django.core.mail import EmailMessage, get_connection
+from django.core.mail import EmailMultiAlternatives, get_connection
 from django.views.decorators.debug import sensitive_variables
 
 from .models import SmtpSettings
@@ -38,8 +38,8 @@ def decrypt_password(config):
         raise SmtpDeliveryError("The saved SMTP password could not be read. Enter it again in Settings.") from None
 
 
-@sensitive_variables("connection", "body", "message", "recipients")
-def send(config, subject, body, recipients):
+@sensitive_variables("connection", "body", "html_body", "message", "recipients")
+def send(config, subject, body, recipients, *, html_body=""):
     connection = get_connection(
         "django.core.mail.backends.smtp.EmailBackend", host=config.host, port=config.port,
         username=config.username, password=decrypt_password(config),
@@ -47,7 +47,9 @@ def send(config, subject, body, recipients):
         use_ssl=config.security == SmtpSettings.Security.TLS, timeout=10,
     )
     # BCC keeps the configured recipients private from each other.
-    message = EmailMessage(subject, body, config.sender, bcc=recipients, connection=connection)
+    message = EmailMultiAlternatives(subject, body, config.sender, bcc=recipients, connection=connection)
+    if html_body:
+        message.attach_alternative(html_body, "text/html")
     try:
         delivered = message.send()
     except (OSError, ValueError):

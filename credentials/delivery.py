@@ -1,12 +1,8 @@
 from datetime import timedelta
-from string import Template
-from urllib.parse import urlsplit
 
-from django.core import signing
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -17,35 +13,17 @@ from directory.membership import application_is_current
 from directory.models import SyncRun
 
 from . import psk, remote_psk
+from .delivery_templates import render_message
 from .models import PskDelivery, PskDeliverySettings, RemotePsk
 
 
-LINK_SALT = "taco.wifi-delivery.v1"
-LINK_LIFETIME = timedelta(hours=48)
 CLAIM_TIMEOUT = timedelta(minutes=5)
-DEMO_NAME = "Example User"
-DEMO_LINK = "https://taco.example.test/wifi-key/#example"
-
-
-def validate_templates(subject, body):
-    title, message = Template(subject), Template(body)
-    if not title.is_valid() or title.get_identifiers() or "\n" in subject or "\r" in subject:
-        raise ValidationError("Use plain text for the subject. Put placeholders in the message body.")
-    if not message.is_valid() or set(message.get_identifiers()) - {"name", "link"}:
-        raise ValidationError("Use ${name} and ${link} in the message body. Use $$ for a literal dollar sign.")
-    if "link" not in message.get_identifiers():
-        raise ValidationError("Include ${link} in the message body.")
-
-
-@sensitive_variables("link")
-def render_message(config, name, link):
-    return Template(config.subject).substitute(), Template(config.body).substitute(name=name, link=link)
 
 
 def get_config():
     delivery = PskDeliverySettings.objects.filter(pk=1).first()
     relay = SmtpSettings.objects.filter(pk=1).first()
-    if not delivery or not relay or urlsplit(relay.base_url).scheme != "https":
+    if not delivery or not relay:
         return None, None
     return delivery, relay
 
@@ -155,7 +133,7 @@ def claim():
     return job
 
 
-@sensitive_variables("token", "body", "link")
+@sensitive_variables("key", "message")
 def process_one():
     job = claim()
     if job is None:
@@ -178,41 +156,14 @@ def process_one():
     if job.first_remote_key_id and not job.placement.policy.deliver_new_remote_keys:
         set_status(job, PskDelivery.Status.CANCELED, "Wi-Fi delivery canceled")
         return True
-    token = signing.dumps(str(job.pk), salt=LINK_SALT)
-    link = relay.base_url.rstrip("/") + reverse("psk_delivery_retrieve") + "#" + token
-    subject, body = render_message(config, current[1].display_name, link)
+    credential, identity = current
     try:
-        smtp.send(relay, subject, body, [job.recipient])
-    except smtp.SmtpDeliveryError:
+        key = remote_psk.decrypt(credential) if placement.remote_key_id else psk.decrypt_local(credential)
+        message = render_message(config, identity.display_name, key)
+        smtp.send(relay, message.subject, message.text, [job.recipient], html_body=message.html)
+    except (psk.PskError, smtp.SmtpDeliveryError, KeyError, ValueError):
         set_status(job, PskDelivery.Status.FAILED, "Wi-Fi delivery failed")
     else:
         job.sent_at = timezone.now()
         set_status(job, PskDelivery.Status.SENT, "Wi-Fi delivery sent")
     return True
-
-
-@transaction.atomic
-@sensitive_variables("token", "plaintext")
-def redeem(token):
-    try:
-        job_id = signing.loads(token, salt=LINK_SALT, max_age=LINK_LIFETIME)
-        job = PskDelivery.objects.select_for_update().filter(
-            pk=job_id, status=PskDelivery.Status.SENT, sent_at__gte=timezone.now() - LINK_LIFETIME,
-            redeemed_at__isnull=True,
-        ).first()
-    except (signing.BadSignature, ValidationError):
-        return None
-    if job is None:
-        return None
-    config, _ = get_config()
-    if not config or not config.enabled:
-        return None
-    current = placement_recipient(job.placement)
-    if current is None or current[0].revision != job.revision or current[1].email != job.recipient:
-        return None
-    credential = current[0]
-    plaintext = remote_psk.decrypt(credential) if job.placement.remote_key_id else psk.decrypt_local(credential)
-    job.redeemed_at = timezone.now()
-    job.save(update_fields=["redeemed_at"])
-    record_activity(None, "Wi-Fi delivery link redeemed", job.placement.target.name, administrator_only=True)
-    return plaintext

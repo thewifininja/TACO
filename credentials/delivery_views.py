@@ -4,12 +4,11 @@ from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import signing
-from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts import smtp
@@ -18,7 +17,8 @@ from accounts.models import SmtpSettings
 from accounts.operators import require_administrator
 from infrastructure.models import FortiGateKeyPlacement
 
-from . import delivery, psk
+from . import delivery
+from .delivery_templates import DEMO_KEY, DEMO_NAME, render_message, validate_templates
 from .models import PskDelivery, PskDeliverySettings
 
 
@@ -26,19 +26,22 @@ APPROVAL_SALT = "taco.wifi-delivery.manual.v1"
 
 
 class DeliveryForm(forms.ModelForm):
-    body = forms.CharField(max_length=5000, widget=forms.Textarea(attrs={"rows": 8}))
+    body = forms.CharField(label="Plain-text email", max_length=5000, widget=forms.Textarea(attrs={"rows": 7}))
+    html_body = forms.CharField(
+        label="HTML email", required=False, max_length=25000, widget=forms.Textarea(attrs={"rows": 12, "spellcheck": "false"}),
+    )
 
     class Meta:
         model = PskDeliverySettings
-        fields = ("subject", "body", "enabled")
+        fields = ("subject", "body", "html_body", "enabled")
         labels = {"enabled": "Allow Wi-Fi key delivery"}
 
     def clean(self):
         data = super().clean()
-        if "subject" in data and "body" in data:
-            delivery.validate_templates(data["subject"], data["body"])
-        if data.get("enabled") and not SmtpSettings.objects.filter(pk=1, base_url__startswith="https://").exists():
-            self.add_error("enabled", "Save SMTP settings with a recipient-accessible HTTPS address before enabling delivery.")
+        if {"subject", "body", "html_body"} <= data.keys():
+            validate_templates(data["subject"], data["body"], data["html_body"])
+        if data.get("enabled") and not SmtpSettings.objects.filter(pk=1).exists():
+            self.add_error("enabled", "Save SMTP settings before enabling delivery.")
         return data
 
 
@@ -60,13 +63,13 @@ def settings_page(request):
             else:
                 config = form.save()
                 if not config.enabled:
-                    PskDelivery.objects.filter(redeemed_at__isnull=True, status__in=[
-                        PskDelivery.Status.QUEUED, PskDelivery.Status.SENDING, PskDelivery.Status.SENT,
+                    PskDelivery.objects.filter(status__in=[
+                        PskDelivery.Status.QUEUED, PskDelivery.Status.SENDING,
                     ]).update(status=PskDelivery.Status.CANCELED)
                 record_activity(request.user, "Wi-Fi delivery settings saved", "Wi-Fi delivery", administrator_only=True)
                 messages.success(request, "Wi-Fi delivery settings saved.")
                 return redirect("psk_delivery_settings")
-        preview = delivery.render_message(config, delivery.DEMO_NAME, delivery.DEMO_LINK) if not form.errors else None
+        preview = render_message(config, DEMO_NAME, DEMO_KEY) if not form.errors else None
     jobs = PskDelivery.objects.order_by("-created_at")[:30]
     return render(request, "credentials/delivery_settings.html", {"form": form, "preview": preview, "jobs": jobs})
 
@@ -81,9 +84,9 @@ def test_email(request):
     if relay is None or not relay.recipients:
         messages.error(request, "Save SMTP settings with at least one test recipient first.")
         return redirect("psk_delivery_settings")
-    subject, body = delivery.render_message(config, delivery.DEMO_NAME, delivery.DEMO_LINK)
+    sample = render_message(config, DEMO_NAME, DEMO_KEY)
     try:
-        smtp.send(relay, f"[Test] {subject}", body, relay.recipients)
+        smtp.send(relay, f"[Test] {sample.subject}", sample.text, relay.recipients, html_body=sample.html)
     except smtp.SmtpDeliveryError as error:
         messages.error(request, str(error))
         record_activity(request.user, "Wi-Fi delivery test failed", "Wi-Fi delivery", administrator_only=True, status="failed")
@@ -135,30 +138,8 @@ def manual(request, pk, *, remote):
                 "placement": placement, "recipient": identity.email, "name": identity.display_name,
                 "approval": signing.dumps([str(uuid4()), contents], salt=APPROVAL_SALT),
             })
-    preview = delivery.render_message(config, choices[0]["name"], delivery.DEMO_LINK) if choices else None
+    preview = render_message(config, choices[0]["name"], DEMO_KEY) if choices else None
     return render(request, "credentials/delivery_manual.html", {
         "choices": choices, "preview": preview, "error": error, "enabled": bool(config and config.enabled),
         "back_url": reverse("remote_users" if remote else "local_users"),
     })
-
-
-@never_cache
-@sensitive_post_parameters("token")
-@sensitive_variables("plaintext", "token")
-@require_http_methods(["GET", "HEAD", "POST"])
-def retrieve(request):
-    plaintext = None
-    invalid = request.method == "POST"
-    if invalid and request.is_secure():
-        token = request.POST.get("token", "")
-        if 0 < len(token) <= 512:
-            try:
-                plaintext = delivery.redeem(token)
-            except (psk.PskError, ValidationError):
-                pass
-    response = render(request, "credentials/delivery_retrieve.html", {
-        "plaintext": plaintext, "invalid": invalid and not plaintext,
-    }, status=410 if invalid and not plaintext else 200)
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
-    return response

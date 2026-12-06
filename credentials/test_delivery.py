@@ -1,13 +1,12 @@
-from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from email import policy as email_policy
+from email.parser import BytesParser
 
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase, override_settings
+from django.test import TestCase, override_settings
 from django.urls import reverse
-from django.utils import timezone
 
 from accounts.models import SmtpSettings
 from directory.models import DirectoryConnection, LocalGroup, LocalIdentity, RemoteGroupRule, RemoteUserGroup
@@ -17,11 +16,12 @@ from infrastructure.models import DeploymentPolicy, FortiGate, FortiGateKeyPlace
 from infrastructure.ownership import scope
 
 from . import delivery, psk, remote_psk
+from .delivery_templates import DEMO_KEY, render_message
 from .models import LocalPsk, PskDelivery, PskDeliverySettings, PskEvent, RemotePsk
 
 
 class KeyDeliveryTests(TestCase):
-    key_value = "Dummy-fixture-key-792"
+    key_value = "Dummy-fixture-key-79<&>"
 
     @classmethod
     def setUpTestData(cls):
@@ -33,7 +33,7 @@ class KeyDeliveryTests(TestCase):
         cls.staff = get_user_model().objects.create_user("delivery-staff", is_staff=True)
         cls.config = PskDeliverySettings.objects.create(pk=1, enabled=True)
         cls.relay = SmtpSettings.objects.create(
-            pk=1, host="smtp.example.test", base_url="https://wifi.example.test",
+            pk=1, host="smtp.example.test",
             sender="wifi@example.test", recipients=["operator@example.test"],
         )
         cls.source = DirectoryConnection.objects.create(name="Dummy source", prepare_on_sync=True)
@@ -54,48 +54,48 @@ class KeyDeliveryTests(TestCase):
             vlan=217, deployed_revision=cls.key.revision,
         )
 
-    def sent_token(self, recipient="alex@example.test"):
-        with patch("accounts.smtp.send") as send:
+    def verify_email(self, recipient="alex@example.test"):
+        with patch("smtplib.SMTP") as smtp_client:
             self.assertTrue(delivery.process_one())
-            _, _, body, addresses = send.call_args.args
-            self.assertEqual(addresses, [recipient])
-            self.assertNotIn(self.key_value, body)
-            token = next(urlsplit(word).fragment for word in body.split() if word.startswith("https://"))
+            relay = smtp_client.return_value
+            relay.starttls.assert_called_once()
+            _, addresses, contents = relay.sendmail.call_args.args
+        self.assertEqual(addresses, [recipient])
+        message = BytesParser(policy=email_policy.default).parsebytes(contents)
+        self.assertIn(self.key_value, message.get_body(preferencelist=("plain",)).get_content())
+        self.assertIn("Dummy-fixture-key-79&lt;&amp;&gt;", message.get_body(preferencelist=("html",)).get_content())
+        self.assertNotIn(self.key_value, str(message["Subject"]))
+        self.assertIsNone(message["Bcc"])
         self.assertFalse(delivery.process_one())
-        return token
 
-    def test_onboarding_sends_once_and_public_retrieval_is_single_use_over_https(self):
+    def test_onboarding_sends_directly_once_without_a_base_url(self):
         delivery.queue_first_deployments(self.policy, [self.placement])
         delivery.queue_first_deployments(self.policy, [self.placement])
         self.assertEqual(PskDelivery.objects.count(), 1)
-        token = self.sent_token()
-        public = Client(enforce_csrf_checks=True)
-        url = reverse("psk_delivery_retrieve")
-        page = public.get(url, {"token": token}, secure=True)
-        self.assertNotContains(page, self.key_value)
-        self.assertIsNone(PskDelivery.objects.get().redeemed_at)
-        self.assertEqual(public.post(url, {"token": token}, secure=True).status_code, 403)
-        valid = {"token": token, "csrfmiddlewaretoken": public.cookies["csrftoken"].value}
-        response = public.post(url, valid, secure=True, HTTP_ORIGIN="https://testserver")
-        self.assertContains(response, self.key_value)
-        self.assertIn("no-store", response.headers["Cache-Control"])
-        self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
-        self.assertNotContains(public.post(url, valid, secure=True, HTTP_ORIGIN="https://testserver"), self.key_value, status_code=410)
+        self.verify_email()
+        self.assertEqual(PskDelivery.objects.get().status, PskDelivery.Status.SENT)
+        self.assertEqual(self.client.get("/wifi-key/").status_code, 404)
 
-    def test_stale_revision_expired_links_and_disabled_delivery_cannot_reveal(self):
+    def test_stale_revision_cancels_delivery_before_decryption(self):
         delivery.queue_first_deployments(self.policy, [self.placement])
-        token = self.sent_token()
-        route = reverse("psk_delivery_retrieve")
         RemotePsk.objects.filter(pk=self.key.pk).update(revision=3)
-        self.assertEqual(self.client.post(route, {"token": token}, secure=True).status_code, 410)
-        RemotePsk.objects.filter(pk=self.key.pk).update(revision=self.key.revision)
-        PskDelivery.objects.update(sent_at=timezone.now() - timedelta(hours=49))
-        self.assertEqual(self.client.post(route, {"token": token}, secure=True).status_code, 410)
-        PskDelivery.objects.update(sent_at=timezone.now())
-        self.client.force_login(self.admin)
-        self.client.post(reverse("psk_delivery_settings"), {"subject": self.config.subject, "body": self.config.body})
+        with patch("credentials.remote_psk.decrypt") as decrypt, patch("accounts.smtp.send") as send:
+            self.assertTrue(delivery.process_one())
+            decrypt.assert_not_called()
+            send.assert_not_called()
         self.assertEqual(PskDelivery.objects.get().status, PskDelivery.Status.CANCELED)
-        self.assertEqual(self.client.post(route, {"token": token}, secure=True).status_code, 410)
+
+    def test_disabling_delivery_cancels_waiting_jobs_and_preserves_sent_history(self):
+        delivery.queue_first_deployments(self.policy, [self.placement])
+        PskDelivery.objects.create(
+            placement=self.placement, revision=self.key.revision, recipient="alex@example.test",
+            status=PskDelivery.Status.SENT,
+        )
+        self.client.force_login(self.admin)
+        url = reverse("psk_delivery_settings")
+        self.assertRedirects(self.client.post(url, {"subject": self.config.subject, "body": self.config.body}), url)
+        self.assertCountEqual(PskDelivery.objects.values_list("status", flat=True), ["canceled", "sent"])
+        self.assertFalse(delivery.process_one())
 
     def test_manual_delivery_approval_and_retry_deduplication(self):
         url = reverse("send_remote_psk", args=[self.key.pk])
@@ -107,7 +107,7 @@ class KeyDeliveryTests(TestCase):
         self.assertRedirects(self.client.post(url, approval), reverse("psk_delivery_settings"))
         self.assertRedirects(self.client.post(url, approval), reverse("psk_delivery_settings"))
         self.assertEqual(PskDelivery.objects.count(), 1)
-        self.sent_token()
+        self.verify_email()
         self.assertNotContains(self.client.get(reverse("psk_delivery_settings")), self.key_value)
 
     def test_local_manual_delivery_requires_verified_current_placement(self):
@@ -129,27 +129,57 @@ class KeyDeliveryTests(TestCase):
         )
         approval = self.client.get(url).context["choices"][0]["approval"]
         self.assertRedirects(self.client.post(url, {"approval": approval}), reverse("psk_delivery_settings"))
-        token = self.sent_token("dummy@example.test")
-        self.assertContains(self.client.post(reverse("psk_delivery_retrieve"), {"token": token}, secure=True), self.key_value)
+        self.verify_email("dummy@example.test")
 
     def test_template_preview_uses_dummy_data_and_test_mail_uses_admin_recipients(self):
         self.client.force_login(self.admin)
         url = reverse("psk_delivery_settings")
-        values = {"subject": "Custom subject", "body": "Hi ${name}. Go to ${link}", "enabled": "on"}
+        values = {
+            "subject": "Custom subject", "body": "Hi ${name}. Key: ${key}",
+            "html_body": '<p style="color:#123456">Welcome ${name}. <b>${key}</b></p>', "enabled": "on",
+        }
         preview = self.client.post(url, {**values, "action": "preview"})
         self.assertContains(preview, "Example User")
-        self.assertContains(preview, delivery.DEMO_LINK)
+        self.assertContains(preview, DEMO_KEY)
         self.assertNotContains(preview, self.key_value)
+        self.assertContains(preview, "sandbox")
+        self.assertContains(preview, "color:#123456")
         self.config.refresh_from_db()
         self.assertNotEqual(self.config.subject, values["subject"])
-        self.assertContains(self.client.post(url, {**values, "body": "Missing link"}), "Include")
+        self.assertContains(self.client.post(url, {**values, "body": "Missing key"}), "Include")
         self.assertRedirects(self.client.post(url, values), url)
         with patch("accounts.smtp.send") as send:
             self.assertRedirects(self.client.post(reverse("psk_delivery_test")), url)
             _, title, body, recipients = send.call_args.args
             self.assertEqual(title, "[Test] Custom subject")
-            self.assertIn(delivery.DEMO_LINK, body)
+            self.assertIn(DEMO_KEY, body)
             self.assertEqual(recipients, self.relay.recipients)
+            self.assertIn(DEMO_KEY, send.call_args.kwargs["html_body"])
+
+    def test_html_templates_keep_keys_out_of_attributes_and_escape_recipient_text(self):
+        self.client.force_login(self.admin)
+        url = reverse("psk_delivery_settings")
+        values = {"subject": "Welcome", "body": "Key: ${key}", "enabled": "on"}
+        unsafe = '<img src="https://example.test/${key}"><p>${key}</p>'
+        self.assertContains(self.client.post(url, {**values, "html_body": unsafe}), "visible HTML text")
+        self.assertContains(
+            self.client.post(url, {**values, "html_body": "<script>alert(1)</script><b>${key}</b>"}),
+            "without scripts",
+        )
+        safe = "<p>${name}</p><strong>${key}</strong>"
+        self.assertRedirects(self.client.post(url, {**values, "html_body": safe}), url)
+        self.config.refresh_from_db()
+        self.assertIn("&lt;Alex&gt;", render_message(self.config, "<Alex>", self.key_value).html)
+        self.assertRedirects(self.client.post(url, {**values, "html_body": ""}), url)
+        self.config.refresh_from_db()
+        self.assertEqual(render_message(self.config, "<Alex>", self.key_value).html, "")
+
+    def test_a_decryption_error_fails_without_contacting_smtp(self):
+        delivery.queue_first_deployments(self.policy, [self.placement])
+        with patch("credentials.remote_psk.decrypt", side_effect=psk.PskError), patch("accounts.smtp.send") as send:
+            self.assertTrue(delivery.process_one())
+            send.assert_not_called()
+        self.assertEqual(PskDelivery.objects.get().status, PskDelivery.Status.FAILED)
 
     def test_disabled_policy_cancels_queued_automatic_delivery(self):
         delivery.queue_first_deployments(self.policy, [self.placement])

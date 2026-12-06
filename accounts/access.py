@@ -30,7 +30,7 @@ class KeyAccessMiddleware:
         if access is None:
             return
         route = request.resolver_match.url_name
-        if route in {"dashboard", "login", "logout", "health", "psk_delivery_retrieve"}:
+        if route in {"dashboard", "login", "logout", "health"}:
             return
         permission = self.routes.get(route)
         if not permission or not getattr(access, permission):

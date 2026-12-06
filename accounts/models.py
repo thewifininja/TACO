@@ -45,4 +45,4 @@ class SmtpSettings(models.Model):
     encrypted_password = models.BinaryField(default=bytes, editable=False)
     sender = models.EmailField()
     recipients = models.JSONField(default=list)
-    base_url = models.URLField(max_length=255)
+    base_url = models.URLField(max_length=255, blank=True)

@@ -26,7 +26,6 @@ urlpatterns = [
     path("settings/email/test/", email_settings.email_test, name="email_test"),
     path("settings/wifi-delivery/", delivery_views.settings_page, name="psk_delivery_settings"),
     path("settings/wifi-delivery/test/", delivery_views.test_email, name="psk_delivery_test"),
-    path("wifi-key/", delivery_views.retrieve, name="psk_delivery_retrieve"),
     path("infrastructure/", infrastructure.infrastructure, name="infrastructure"),
     path("infrastructure/placement/", infrastructure.placement_preview, name="placement_preview"),
     path("infrastructure/fortigate/new/", infrastructure.target_connection, name="fortigate_new"),

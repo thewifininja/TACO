@@ -16,7 +16,7 @@ First startup prompts for an administrator username and password on the local co
 
 ## Deployment
 
-The Compose deployment uses one application image used for web, worker, and one-time migrations. PostgreSQL uses a persistent volume and a private connection. Only the web service is exposed through the operator's HTTPS ingress. Mount deployment secrets separately from the image. The default deployment uses mock data. The worker has outbound connectivity. UI-managed Google credentials are encrypted with a local directory key mounted only into the web service and worker. A Compose override still supports the existing deployment-managed Google connection. The release workflow verifies the stack and publishes versioned images to GitHub Container Registry on tags.
+The Compose deployment uses one application image for web, workers, and one-time migrations. PostgreSQL uses a persistent volume and a private connection. Only the web service is exposed through the operator's HTTPS ingress. Mount deployment secrets separately from the image. The default deployment uses mock data. The workers have outbound connectivity. UI-managed Google credentials are encrypted with a local directory key mounted separately from the image. A Compose override supports deployment-managed Google credentials. The [release workflow](../CONTRIBUTING.md#versions-and-releases) verifies the stack on AMD64 and ARM64, publishes the tagged images, and creates the GitHub Release.
 
 ## External directory connections
 
@@ -48,6 +48,8 @@ Local groups have manually managed membership through the Local Users editor. Re
 ## Credentials
 
 The credentials module stores one current WPA2 key per enabled local identity in the pilot, either manually entered or randomly generated from operator-selected length bounds and character sets. It binds authenticated ciphertext to that identity and stores the encryption key outside PostgreSQL. Only the web process receives the key mount. Key writes compare the submitted revision under a lock to prevent stale or duplicate replacements. An explicit reveal writes an audit event before sending the uncached response.
+
+Wi-Fi delivery runs in the SMTP worker. A queued job stores the recipient, placement, and revision. The worker revalidates those references before decrypting the passphrase in memory and rendering the text and optional HTML parts. Automatic onboarding is a separate per-policy option. Administrator previews and test sends use a sample passphrase.
 
 ## Later milestones
 

@@ -5,6 +5,8 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
+from .delivery_templates import DEFAULT_HTML, DEFAULT_TEXT
+
 
 MAX_KEY_CLIENTS = 65535
 
@@ -112,10 +114,13 @@ class RemotePskChange(models.Model):
         (PskEvent.Action.CONSTRAINT, "Client limit updated"),
     ])
     occurred_at = models.DateTimeField(auto_now_add=True)
+
+
 class PskDeliverySettings(models.Model):
     enabled = models.BooleanField(default=False)
     subject = models.CharField(max_length=180, default="Your Wi-Fi key")
-    body = models.TextField(default="Hi ${name},\n\nOpen this link to retrieve your Wi-Fi key: ${link}\n\nThe link expires after 48 hours.")
+    body = models.TextField(default=DEFAULT_TEXT)
+    html_body = models.TextField(default=DEFAULT_HTML, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
 
