@@ -18,6 +18,8 @@ First startup prompts for an administrator username and password on the local co
 
 The Compose deployment uses one application image for web, workers, and one-time migrations. PostgreSQL uses a persistent volume and a private connection. Only the web service is exposed through the operator's HTTPS ingress. Mount deployment secrets separately from the image. The default deployment uses mock data. The workers have outbound connectivity. UI-managed Google credentials are encrypted with a local directory key mounted separately from the image. A Compose override supports deployment-managed Google credentials. The [release workflow](../CONTRIBUTING.md#versions-and-releases) verifies the stack on AMD64 and ARM64, publishes the tagged images, and creates the GitHub Release.
 
+Portable backups stream PostgreSQL table data from one consistent snapshot into a passphrase-encrypted archive. Restore verifies the schema and uses a single transaction on a fresh database. The recovery volume or directory holds imported key material separately from the database. Authentication sessions and deployment-specific settings are established by the target installation. [Backup and restore workflow](deployment.md#portable-backups-and-disaster-recovery)
+
 ## External directory connections
 
 Support independent external connections running side by side. A school could sync staff from Google Workspace and students from Microsoft Entra ID, then apply a distinct policy to each. Keep the connection identity, adapter type, provider tenant, secret reference, schedule, and sync health at the connection boundary. Each connection has its own last complete snapshot. An outage or deletion in one connection affects only its snapshot and policy scope.

@@ -1,7 +1,7 @@
 from django.contrib.auth.views import LogoutView
 from django.urls import path
 
-from accounts import email_settings, operators, upgrade
+from accounts import backup_views, email_settings, operators, upgrade
 from accounts.setup import provision_administrator
 from credentials import delivery_views
 from credentials.views import edit_remote_psk, reset_local_psk, reset_remote_psk, reveal_local_psk, reveal_remote_psk
@@ -25,6 +25,8 @@ urlpatterns = [
     path("settings/email/", email_settings.email_settings, name="email_settings"),
     path("settings/email/test/", email_settings.email_test, name="email_test"),
     path("settings/updates/", upgrade.updates, name="local_updates"),
+    path("settings/backups/", backup_views.backup_settings, name="backup_settings"),
+    path("settings/backups/<uuid:pk>/", backup_views.download, name="backup_download"),
     path("settings/wifi-delivery/", delivery_views.settings_page, name="psk_delivery_settings"),
     path("settings/wifi-delivery/test/", delivery_views.test_email, name="psk_delivery_test"),
     path("infrastructure/", infrastructure.infrastructure, name="infrastructure"),
@@ -72,6 +74,7 @@ urlpatterns = [
     path("local-users/groups/<int:pk>/", group_views.local_group_edit),
     path("sign-in/", OperatorLogin.as_view(), name="login"),
     path("setup/", provision_administrator, name="setup"),
+    path("setup/restore/", backup_views.restore, name="restore_backup"),
     path("sign-out/", LogoutView.as_view(), name="logout"),
     path("healthz/", health, name="health"),
 ]

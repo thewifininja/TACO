@@ -4,7 +4,7 @@ from secrets import SystemRandom, token_bytes
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from django.conf import settings
+from taco.recovery_keys import credential_key
 from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
@@ -24,9 +24,7 @@ class PskError(Exception):
 
 def load_key():
     try:
-        key = bytes.fromhex(Path(settings.PSK_KEY_FILE).read_text(encoding="ascii").strip())
-        if len(key) != 32:
-            raise ValueError("Expected a 32-byte key")
+        key = credential_key("PSK_KEY_FILE")
     except (OSError, ValueError):
         raise PskError("The PSK encryption key file is missing or invalid.") from None
     return key

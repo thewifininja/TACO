@@ -6,6 +6,8 @@ from django.core.exceptions import ImproperlyConfigured
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+RECOVERY_STATE_DIR = Path(os.environ.get("TACO_RECOVERY_STATE_DIR", BASE_DIR / "secrets" / "recovery"))
+BACKUP_DIR = Path(os.environ.get("TACO_BACKUP_DIR", RECOVERY_STATE_DIR / "backups"))
 WORKSPACE_CUSTOMER = os.environ.get("TACO_GOOGLE_CUSTOMER", "")
 if WORKSPACE_CUSTOMER and not re.fullmatch(r"C[A-Za-z0-9]{1,23}", WORKSPACE_CUSTOMER):
     raise ImproperlyConfigured("TACO_GOOGLE_CUSTOMER must be the Workspace customer ID beginning with C.")

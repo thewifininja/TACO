@@ -6,6 +6,8 @@ from threading import Event
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import OperationalError, connections
+from accounts.backups import process_one as process_backup
+from accounts.models import BackupSettings
 from credentials.delivery import process_one as process_key_email
 
 from directory.connections import ManagedDirectory
@@ -49,8 +51,14 @@ class Command(BaseCommand):
         while not stopping.is_set():
             try:
                 processed = False
+                recovery_paused = BackupSettings.objects.filter(pk=1, recovery_paused=True).exists()
                 if role in {"all", "directory"}:
-                    processed = queue_due()
+                    processed = process_backup()
+                if recovery_paused:
+                    stopping.wait(2)
+                    continue
+                if role in {"all", "directory"}:
+                    processed = queue_due() or processed
                     processed = process_one(provider) or processed
                     sources = DirectoryConnection.objects.filter(enabled=True).values_list("pk", flat=True)
                     for source in sources:

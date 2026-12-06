@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Backups · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Backups</h1><p class="muted">Protect TACO data and encryption keys in a portable backup.</p></div>
+</header>
+{% include "accounts/settings_links.html" with settings_section="backups" %}
+{% if config.recovery_paused %}
+<section class="card editor stack">
+  <h2>Background work paused after restore</h2>
+  <p>Review directory connections, FortiGate settings, and pending mail before resuming.</p>
+  <form method="post">{% csrf_token %}<button class="button primary" name="action" value="resume">Resume background work</button></form>
+</section>
+{% endif %}
+<div class="actions">
+  <form class="card editor stack" method="post">
+    {% csrf_token %}
+    <h2>Back up now</h2>
+    <p class="muted">Keep the passphrase separately. You’ll need it to restore the file.</p>
+    {{ manual.as_div }}
+    <button class="button primary" name="action" value="create">Create backup</button>
+  </form>
+  <form class="card editor stack" method="post">
+    {% csrf_token %}
+    <h2>Scheduled backups</h2>
+    {% if config.next_at %}<p>Next backup {{ config.next_at|date:"M j, Y H:i T" }}</p>{% endif %}
+    {% if external_destination %}
+      <p class="muted">Backups are stored in the destination configured by your deployment.</p>
+    {% else %}
+      <p class="muted">Backups are stored on this installation. Download copies to another system for disaster recovery.</p>
+    {% endif %}
+    {{ schedule.as_div }}
+    {% if config.interval_hours %}<p class="muted">Leave the passphrase blank to keep the saved one.</p>{% endif %}
+    <button class="button secondary" name="action" value="schedule">Save schedule</button>
+  </form>
+</div>
+<section class="card table-card">
+  <div class="section-heading"><h2>Recent backups</h2></div>
+  <div class="table-scroll" role="region" aria-label="Recent backups" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">Requested</th><th scope="col">Mode</th><th scope="col">Status</th><th scope="col">Download</th></tr></thead>
+      <tbody>
+      {% for job in jobs %}
+        <tr><td>{{ job.created_at|date:"M j, Y H:i T" }}</td><td>{{ job.scheduled|yesno:"Scheduled,Manual" }}</td>
+          <td>{{ job.get_status_display }}{% if job.error %}<br><span class="muted">{{ job.error }}</span>{% endif %}</td>
+          <td>{% if job.status == "ready" %}<a class="button secondary" href="{% url 'backup_download' job.pk %}">Download</a>{% endif %}</td></tr>
+      {% empty %}
+        <tr><td colspan="4" class="table-empty muted">No backups yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

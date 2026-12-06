@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Restore TACO{% endblock %}
+{% block content %}
+<section class="card login">
+  <h1>Restore from a backup</h1>
+  <p class="muted">Choose an encrypted TACO backup from the matching application version. You’ll sign in with an administrator account from the backup.</p>
+  <form method="post" enctype="multipart/form-data" class="stack">
+    {% csrf_token %}
+    {{ form.as_div }}
+    <button class="button primary" type="submit">Restore backup</button>
+  </form>
+  <a class="button secondary" href="{% url 'setup' %}">Create a new installation</a>
+</section>
+{% endblock %}

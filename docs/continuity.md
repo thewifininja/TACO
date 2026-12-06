@@ -148,6 +148,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-05 | Added native AMD64 and ARM64 Docker builds. | The Desktop and tagged release workflows test each architecture on its own runner before publishing shared tags. Docker Desktop selects the app image matching the host. |
 | 2026-12-05 | Added direct Wi-Fi email delivery and documented automatic release publishing and upgrades. | Verified the actual multipart SMTP message with dummy passphrases, HTML previews, and delivery without a base URL. The PostgreSQL upgrade preserved custom wording and sent history, canceled pending delivery, and turned off delivery for administrator review. The 129-test suite completed on SQLite and PostgreSQL, with one skipped test on each. |
 | 2026-12-05 | Added in-app GitHub updates for local Python installations. | Rehearsed a fast-forward update with persistent user services and PostgreSQL. Verified backup, migration, administrator retention, and web and worker restart. Container installs use their image update path. The installed Docker Desktop extension advanced from 0.1.5 to 0.1.11 with both volumes retained. |
+| 2026-12-06 | Added encrypted portable backups and daily or weekly schedules. | Verified a scheduled export from native PostgreSQL 18 to a configured destination and a browser restore into fresh Docker PostgreSQL 17. The original administrator, Wi-Fi passphrase, and SMTP secret worked after restore. Background work stayed paused. |
 
 ## Workstation development
 

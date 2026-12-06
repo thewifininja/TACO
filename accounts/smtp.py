@@ -7,6 +7,8 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives, get_connection
 from django.views.decorators.debug import sensitive_variables
 
+from taco.recovery_keys import restored_keys
+
 from .models import SmtpSettings
 
 
@@ -18,8 +20,13 @@ PASSWORD_CONTEXT = b"TACO SMTP password v1"
 NONCE_SIZE = 12
 
 
+def password_key():
+    key = restored_keys().get("SMTP_KEY")
+    return bytes.fromhex(key) if key else hmac.digest(settings.SECRET_KEY.encode(), PASSWORD_CONTEXT, "sha256")
+
+
 def password_cipher():
-    return AESGCM(hmac.digest(settings.SECRET_KEY.encode(), PASSWORD_CONTEXT, "sha256"))
+    return AESGCM(password_key())
 
 
 @sensitive_variables("password")

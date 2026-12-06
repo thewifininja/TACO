@@ -1,9 +1,8 @@
-from pathlib import Path
 from secrets import token_bytes
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from django.conf import settings
+from taco.recovery_keys import credential_key
 
 from .providers import DirectoryImportError
 
@@ -13,9 +12,7 @@ NONCE_SIZE = 12
 
 def cipher():
     try:
-        key = bytes.fromhex(Path(settings.DIRECTORY_KEY_FILE).read_text(encoding="ascii").strip())
-        if len(key) != 32:
-            raise ValueError("Expected a 32-byte key")
+        key = credential_key("DIRECTORY_KEY_FILE")
     except (OSError, ValueError):
         raise DirectoryImportError("The directory encryption key file is missing or invalid.") from None
     return AESGCM(key)

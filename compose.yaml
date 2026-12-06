@@ -12,6 +12,8 @@ x-application: &application
   secrets:
     - django_key
     - database_password
+  volumes:
+    - recovery:/var/lib/taco/state
   networks:
     - database
 
@@ -134,6 +136,7 @@ secrets:
 
 volumes:
   postgres:
+  recovery:
 
 networks:
   ingress:

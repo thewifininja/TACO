@@ -1,5 +1,8 @@
+from uuid import uuid4
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class AdministratorSetup(models.Model):
@@ -46,3 +49,26 @@ class SmtpSettings(models.Model):
     sender = models.EmailField()
     recipients = models.JSONField(default=list)
     base_url = models.URLField(max_length=255, blank=True)
+
+
+class BackupSettings(models.Model):
+    interval_hours = models.PositiveSmallIntegerField(default=0)
+    next_at = models.DateTimeField(null=True)
+    encrypted_passphrase = models.BinaryField(default=bytes, editable=False)
+    recovery_paused = models.BooleanField(default=False)
+
+
+class BackupJob(models.Model):
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        RUNNING = "running", "Running"
+        READY = "ready", "Ready"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    created_at = models.DateTimeField(default=timezone.now)
+    finished_at = models.DateTimeField(null=True)
+    scheduled = models.BooleanField(default=False)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    encrypted_passphrase = models.BinaryField(default=bytes, editable=False)
+    error = models.CharField(max_length=255, blank=True)

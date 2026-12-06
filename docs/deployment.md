@@ -8,6 +8,7 @@
 - [Connect Google Workspace](#connect-google-workspace)
 - [Set up the FortiGate](#set-up-a-fortigate)
 - [Run the first live pilot](#first-live-rollout)
+- [Portable backups and disaster recovery](#portable-backups-and-disaster-recovery)
 - [Choose an upgrade path](#choose-an-upgrade-path)
 - [Operate, back up, upgrade, and recover](#operate-and-recover)
 
@@ -41,9 +42,9 @@ The TACO extension starts PostgreSQL, TACO, and its background workers. Enable *
 
 The same installer selects the native app image on x86-64 and ARM64, including Apple Silicon. GitHub Actions builds and runs the installation checks on both architectures before publishing a new Desktop build.
 
-The extension creates two named Docker volumes, `taco-desktop-extension-postgres` for the database and `taco-desktop-extension-keys` for encryption keys and the local certificate. Container recreation and extension updates reuse these volumes. Back up both volumes before choosing **Uninstall**, which removed both volumes in the Docker Desktop test. The extension starts a fresh database with its own volumes if you have already used the separate Compose launcher.
+The extension creates named volumes for PostgreSQL, local keys and the TLS certificate, and recovery data. Container recreation and extension updates reuse these volumes. Export a portable backup before uninstalling, because Docker Desktop can delete the volumes. The extension starts a fresh database with its own volumes if you have already used the separate Compose launcher.
 
-To inspect the services, enable **Settings → Extensions → Show Docker Extensions system containers** in Docker Desktop. Expand the TACO group in **Containers** to see its ports and mounts. The extension publishes `127.0.0.1:8043` to port `8000` in the web container. PostgreSQL stays on its private Docker network. You can also inspect both volumes in **Volumes**. The extension defines these mappings in its packaged Compose file. Use a regular Compose deployment for custom mappings. [Docker Desktop extension visibility](https://docs.docker.com/extensions/settings-feedback/#see-containers-created-by-extensions)
+To inspect the services, enable **Settings → Extensions → Show Docker Extensions system containers** in Docker Desktop. Expand the TACO group in **Containers** to see its ports and mounts. The extension publishes `127.0.0.1:8043` to port `8000` in the web container. PostgreSQL stays on its private Docker network. The recovery volume holds browser-created backup files and credential keys imported during a restore. You can inspect all three volumes in **Volumes**. The extension defines these mappings in its packaged Compose file. Use a regular Compose deployment for custom mappings. [Docker Desktop extension visibility](https://docs.docker.com/extensions/settings-feedback/#see-containers-created-by-extensions)
 
 The [Docker Desktop extension workflow](../.github/workflows/desktop-extension.yml) tests builds on pull requests and publishes versioned updates from `main` and the current development branch. It stores the versioned app image in GHCR and the installable package in the public `thewifininja/taco-desktop` Docker Hub repository. Publishing requires the `DOCKERHUB_TOKEN` GitHub Actions secret with Docker Hub write access.
 
@@ -329,6 +330,40 @@ export TACO_SECRET_KEY_FILE=secrets/django_key POSTGRES_PASSWORD_FILE=secrets/da
 
 On **Infrastructure → Offline capacity planning**, upload that inventory and choose one profile. For an empty-profile dry run, leave the upload blank. Enter validated capacity values and the number of **additional** keys to place. The effective group and key limits must account for remaining capacity across the relevant profile, VDOM, and device, including other profiles. Approve specific existing groups by name and enter the target VLAN. Enable proposed new groups if you want to model expansion. The planner shows which existing groups would receive entries, which new groups would be needed, and how many keys stay unplaced. It makes no infrastructure changes.
 
+## Portable backups and disaster recovery
+
+In **Settings → Backups**, choose a passphrase and select **Create backup**. Refresh the page and download the encrypted `.tacobak` file when it is ready. Store a copy and its passphrase in separate places outside the TACO machine. This file includes the PostgreSQL application data and the keys needed to decrypt Wi-Fi passphrases, directory credentials, FortiGate tokens, and the SMTP password.
+
+The same page can schedule daily or weekly backups. The worker encrypts each backup with the passphrase saved for that schedule. Keep the passphrase independently so you can restore after losing the server. The page reports completed and failed backups.
+
+### Store scheduled backups off the machine
+
+On native Python, mount a writable backup share and export `TACO_BACKUP_DIR=/mnt/backups/taco` in the environment shared by the web app and directory worker. Restart both services to pick up the environment. On Docker Compose, mount the share on both services and set the same destination in each. The container user has UID `10001`.
+
+```yaml
+services:
+  web:
+    environment:
+      TACO_BACKUP_DIR: /offsite
+    volumes:
+      - /mnt/backups/taco:/offsite
+  worker:
+    environment:
+      TACO_BACKUP_DIR: /offsite
+    volumes:
+      - /mnt/backups/taco:/offsite
+```
+
+Mount the network share before starting these services. Docker Desktop schedules write to `taco-desktop-extension-recovery` by default. Download the files or have your host backup software copy the encrypted files from that volume to independent storage. Schedule retention on the backup destination.
+
+### Restore or move an installation
+
+1. Deploy a fresh native Python, Docker Compose, or Docker Desktop instance using the same TACO version as the source. Keep a note of the source version with your backups. The PostgreSQL data is portable across supported deployments with the same TACO schema.
+2. Before creating an administrator, open the fresh instance over its local HTTPS address. Select **Restore from a backup**, upload the `.tacobak` file, and enter its passphrase. From the deployment host, `python manage.py taco_backup restore /path/to/backup.tacobak` uses the same restore path and prompts for the passphrase.
+3. Sign in with an administrator account from the backup. Check directory connections, deployment policies, recently issued keys, and mail settings. Background work is paused after restore. If moving systems, stop the old instance and choose **Resume background work** in **Settings → Backups** after verification. Set up your backup schedule again for the new destination.
+
+Database passwords, TLS certificates, browser sessions, deployment environment variables, and the backup schedule belong to the destination installation. Reconfigure any external Google credential file, custom CA, or HTTPS hostname there. Keep the recovery state directory or volume with your PostgreSQL database after restore. It stores the restored credential keys. Allow temporary disk space for an additional copy of the archive during backup and restore.
+
 ## Operate and recover
 
 ### Daily checks and troubleshooting
@@ -367,7 +402,7 @@ test -s "$backup_dir/taco.dump"
 cp -p .env "$backup_dir/deployment.env"
 ```
 
-Preserve `django_key`, `psk_key`, `directory_key`, and `fortigate_key` with the backup so TACO can verify or decrypt its stored data. Also preserve the database passwords and any optional Google JSON credentials. Preserve the TLS certificate and private key if clients rely on that certificate. Keep backups, passwords, and private keys out of Git. Treat `.env` and local overrides as private configuration.
+Preserve `django_key`, `psk_key`, `directory_key`, and `fortigate_key` with the backup so TACO can verify or decrypt its stored data. Also preserve the database passwords and any optional Google JSON credentials. Preserve the TLS certificate and private key if clients rely on that certificate. Keep backups, passwords, and private keys out of Git. Treat `.env` and local overrides as private configuration. If the installation was restored from a portable backup, also preserve its recovery state directory or volume, which contains the restored credential keys.
 
 ### Choose an upgrade path
 
@@ -376,7 +411,7 @@ Preserve `django_key`, `psk_key`, `directory_key`, and `fortigate_key` with the 
 | Local Python checkout | Use **Settings → Updates** with the Linux user services, or follow the manual upgrade procedure below. |
 | Docker Compose with published images | Use the [matching tagged deployment files and image](#upgrade-a-tagged-deployment). |
 | Docker Compose built from source | Follow the tagged deployment backup and verification steps. After updating the checkout, run `docker compose build web` with `TACO_IMAGE=taco:local`, then `docker compose up -d --no-build --wait`. |
-| Docker Desktop extension | Back up the database and key volumes, then use `docker extension update thewifininja/taco-desktop:VERSION` with the new numeric version. The update reuses both volumes. **Uninstall** can remove both volumes. |
+| Docker Desktop extension | Export an encrypted backup, then use `docker extension update thewifininja/taco-desktop:VERSION` with the new numeric version. The update reuses the volumes. **Uninstall** can delete them. |
 
 #### Update from GitHub on a local Python installation
 
@@ -404,7 +439,7 @@ docker extension update thewifininja/taco-desktop:0.1.11
 docker extension ls
 ```
 
-Open **TACO → Open TACO** and verify sign-in. Keep both volumes together in your backup. [Docker Desktop’s shared extension update instructions](https://docs.docker.com/extensions/non-marketplace/#update-an-extension)
+Open **TACO → Open TACO** and verify sign-in. If you use filesystem snapshots, keep the PostgreSQL, key, and recovery volumes together. [Docker Desktop’s shared extension update instructions](https://docs.docker.com/extensions/non-marketplace/#update-an-extension)
 
 #### Upgrade a local Python checkout
 
