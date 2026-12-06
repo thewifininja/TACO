@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% load static tz %}
+{% load static %}
 {% block title %}Remote User Sources · TACO{% endblock %}
 {% block content %}
 <header class="page-heading">
-  <div><h1>Remote User Sources</h1><p class="muted">Manage connections that import users and groups into TACO.</p></div>
+  <div><h1>Remote User Sources</h1><p class="muted">Import users and groups and manage directory syncs.</p></div>
   <div class="actions">
     {% if not deployment_source_configured %}<a class="button secondary" href="{% url 'directory' %}?source=builtin#source-details">Open sample source</a>{% endif %}
     {% if user.is_superuser %}<a class="button primary" href="{% url 'directory_connection_add' %}">Add source</a>{% endif %}
@@ -14,12 +14,13 @@
   <div class="section-heading operator-list-toolbar">
     {% include "components/list_search.html" with search_url=list_url search_field=filters.search retained_source=request.GET.source %}
     <div class="actions">
+      <span class="muted">{{ source_count }} source{{ source_count|pluralize }}</span>
       {% if has_filters or filters.errors %}<a class="button secondary" href="{{ overview_url }}">Clear filters</a>{% endif %}
     </div>
   </div>
   {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Configured sources">
-    <table>
+    <table class="inventory-table">
       <thead><tr>
         <th scope="col" aria-label="Source">{% include "components/column_filter.html" with heading="Source" field=filters.name %}</th>
         <th scope="col" aria-label="Provider">{% include "components/column_filter.html" with heading="Provider" field=filters.provider %}</th>
@@ -28,53 +29,42 @@
       </tr></thead>
       <tbody>
         {% if show_deployment %}
-        <tr>
+        <tr{% if request.GET.source == "builtin" %} class="inventory-selected"{% endif %}>
           <td><strong>{{ default_source_label }}</strong></td><td>Google Workspace</td>
           <td><span class="status succeeded">Enabled</span></td>
-          <td><a class="button secondary row-action" href="{% querystring source='builtin' %}#source-details">Sync details</a></td>
+          <td><a class="button secondary row-action" href="{% querystring source='builtin' %}#source-details"{% if request.GET.source == "builtin" %} aria-current="true"{% endif %}>Sync details</a></td>
         </tr>
         {% endif %}
         {% for candidate in connections %}
-        <tr>
+        <tr{% if candidate.pk == connection.pk %} class="inventory-selected"{% endif %}>
           <td><strong>{{ candidate.name }}</strong></td>
           <td>{{ candidate.get_provider_display }}</td>
           <td>{% if candidate.enabled %}<span class="status succeeded">Enabled</span>{% else %}<span class="status neutral">Disabled</span>{% endif %}</td>
-          <td><div class="actions">
+          <td><div class="actions inventory-actions">
             <a class="button secondary row-action" href="{% querystring source=candidate.source %}#source-details" aria-label="Sync details for {{ candidate.name }}"{% if candidate.pk == connection.pk %} aria-current="true"{% endif %}>Sync details</a>
             {% if user.is_superuser %}{% url 'directory_connection_edit' candidate.pk as edit_url %}{% include "components/edit_link.html" with edit_label="Edit "|add:candidate.name %}{% endif %}
           </div></td>
         </tr>
         {% empty %}
-          {% if not show_deployment %}<tr><td colspan="4" class="muted">{% if has_filters %}No remote sources match these filters.{% else %}No remote sources configured.{% endif %}</td></tr>{% endif %}
+          {% if not show_deployment %}<tr><td colspan="4" class="table-empty muted">{% if has_filters %}No remote sources match these filters.{% else %}No remote sources configured.{% endif %}</td></tr>{% endif %}
         {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
 {% if selected_source %}
-<section id="source-details" class="card source-card" aria-labelledby="source-heading" tabindex="-1">
-  <div class="source-info">
+<section id="source-details" class="card" aria-labelledby="source-heading" tabindex="-1">
+  <div class="section-heading">
     <div>
-      <div class="caption">{% if connection %}{{ connection.get_provider_display }}{% else %}Identity source{% endif %}</div>
       <h2 id="source-heading">{% if connection %}{{ connection.name }}{% else %}{{ default_source_label }}{% endif %}</h2>
-      {% if connection and not connection.enabled %}<p class="muted">Disabled · Sync paused</p>{% endif %}
-      {% if connection.enabled and connection.next_sync_at %}
-      <p class="muted">Next scheduled sync <time data-local-time datetime="{{ connection.next_sync_at|date:'c' }}">{{ connection.next_sync_at|utc|date:"M j, Y · H:i T" }}</time></p>
-      {% endif %}
-      {% if snapshot %}
-      <p class="muted">Last successful sync <time datetime="{{ snapshot.finished_at|date:'c' }}">{{ snapshot.finished_at|date:"M j, Y · H:i T" }}</time></p>
-      {% else %}
-      <p class="muted">Waiting for a directory snapshot</p>
-      {% endif %}
+      {% if connection %}<p class="muted">{{ connection.get_provider_display }}</p>{% endif %}
     </div>
     <div class="actions">
       {% if connection and user.is_superuser %}
-      <a class="button secondary" href="{% url 'directory_connection_edit' connection.pk %}">Edit connection</a>
       <a class="button secondary" href="{% url 'directory_sync_schedule' connection.pk %}">Schedule sync</a>
       {% endif %}
       {% if snapshot %}<a class="button secondary" href="{{ remote_users_url }}">View synced users</a>{% endif %}
       {% if sync_active %}
-      <span class="status queued">Sync pending</span>
       <a class="button secondary" href="{{ overview_url }}#source-details">Refresh status</a>
       {% elif not connection or connection.enabled %}
       <form method="post" action="{{ sync_url }}">
@@ -84,18 +74,30 @@
       {% endif %}
     </div>
   </div>
-  {% if snapshot %}
-  <dl class="metrics">
+  <dl class="source-facts">
+    <div>
+      <dt>Latest sync</dt>
+      <dd>
+        {% if connection and not connection.enabled %}<span class="status neutral">Paused</span>
+        {% elif history %}<span class="status {{ history.0.status }}">{{ history.0.get_status_display }}</span>
+        {% else %}<span class="status neutral">No runs yet</span>{% endif %}
+      </dd>
+    </div>
+    <div><dt>Last successful sync</dt><dd>
+      {% if snapshot %}{% include "components/local_time.html" with at=snapshot.finished_at %}
+      {% else %}<span class="muted">Waiting for a directory snapshot</span>{% endif %}
+    </dd></div>
+    <div><dt>Next scheduled sync</dt><dd>
+      {% if connection and not connection.enabled %}Paused
+      {% elif connection.next_sync_at %}{% include "components/local_time.html" with at=connection.next_sync_at %}
+      {% else %}Off{% endif %}
+    </dd></div>
     {% for value, label in counts %}
-    <div class="metric"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
+    <div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
     {% endfor %}
   </dl>
-  {% else %}
-  <p class="source-empty muted">Run your first sync to load users, groups, and organizational units.</p>
-  {% endif %}
-</section>
-<section class="card table-card operator-list-card">
-  <div class="section-heading"><h2>Sync history</h2></div>
+<div class="source-history">
+  <div class="section-heading"><h3>Sync history</h3></div>
   {% if history %}
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Sync history">
     <table aria-label="Sync history">
@@ -103,7 +105,7 @@
       <tbody>
       {% for run in history %}
         <tr>
-          <td class="timestamp"><time datetime="{{ run.requested_at|date:'c' }}">{{ run.requested_at|date:"M j, Y · H:i:s T" }}</time></td>
+          <td class="timestamp">{% include "components/local_time.html" with at=run.requested_at %}</td>
           <td>{% if run.scheduled %}Scheduled{% else %}{{ run.requested_by.username|default:"—" }}{% endif %}</td>
           <td><span class="status {{ run.status }}">{{ run.get_status_display }}</span></td>
           <td class="muted">{{ run.error|default:"—" }}</td>
@@ -113,8 +115,9 @@
     </table>
   </div>
   {% else %}<p class="table-empty muted">Sync runs will appear here.</p>{% endif %}
+</div>
 </section>
 {% endif %}
 {% include "components/list_script.html" %}
-{% if connection.enabled and connection.next_sync_at %}<script src="{% static 'local-time.js' %}" defer></script>{% endif %}
+{% if selected_source %}<script src="{% static 'local-time.js' %}" defer></script>{% endif %}
 {% endblock %}

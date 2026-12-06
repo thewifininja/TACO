@@ -2,7 +2,7 @@
 {% block title %}Infrastructure · TACO{% endblock %}
 {% block content %}
 <header class="page-heading">
-  <div><h1>Infrastructure</h1><p class="muted">Manage FortiGate connections and choose where Wi-Fi keys will be placed.</p></div>
+  <div><h1>Infrastructure</h1><p class="muted">Manage FortiGates, MPSK profiles, and Wi-Fi key deployment.</p></div>
   <div class="actions">
     <a class="button secondary" href="{% url 'placement_preview' %}">Offline capacity planning</a>
     <a class="button primary" href="{% url 'fortigate_new' %}">Add FortiGate</a>
@@ -12,11 +12,14 @@
   {% url 'infrastructure' as list_url %}
   <div class="section-heading operator-list-toolbar">
     {% include "components/list_search.html" with search_url=list_url search_field=filters.search %}
-    {% if has_filters or filters.errors %}<a class="button secondary" href="{{ list_url }}">Clear filters</a>{% endif %}
+    <div class="actions">
+      <span class="muted">{{ targets|length }} FortiGate{{ targets|length|pluralize }}</span>
+      {% if has_filters or filters.errors %}<a class="button secondary" href="{{ list_url }}">Clear filters</a>{% endif %}
+    </div>
   </div>
   {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}
   <div class="table-scroll operator-list-scroll" role="region" aria-label="FortiGate connections" tabindex="0">
-    <table>
+    <table class="inventory-table fortigate-table">
       <thead><tr>
         <th scope="col" aria-label="Name">{% include "components/column_filter.html" with heading="Name" field=filters.name %}</th>
         <th scope="col" aria-label="Management address">{% include "components/column_filter.html" with heading="Management address" field=filters.origin %}</th>
@@ -27,21 +30,27 @@
       <tbody>
         {% for target in targets %}
         <tr>
-          <td>{{ target.name }}</td><td>{{ target.origin }}</td><td>{{ target.vdom }}</td>
-          <td>{{ target.profile|default:"Select a profile" }}</td>
+          <td><strong>{{ target.name }}</strong></td>
+          <td class="muted">{{ target.origin }}</td>
+          <td>{{ target.vdom }}</td>
+          <td>{% if target.profile %}{{ target.profile }}{% else %}<span class="status neutral">No profile</span>{% endif %}</td>
           <td>
-            <div class="actions">
+            <div class="actions inventory-actions">
+              {% if target.profile %}
+              <a class="button secondary row-action" href="{% url 'fortigate_sync_preview' target.pk %}">Preview PSK sync</a>
+              <a class="button secondary row-action" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>
               {% url 'fortigate_profile' target.pk as edit_url %}
               {% include "components/edit_link.html" with edit_label="Manage "|add:target.name %}
-              {% if target.profile %}
-              <a class="button secondary row-action" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>
-              <a class="button secondary row-action" href="{% url 'fortigate_sync_preview' target.pk %}">Preview PSK sync</a>
+              {% else %}
+              <a class="button secondary row-action" href="{% url 'fortigate_profile' target.pk %}">Select profile</a>
+              {% url 'fortigate_connection' target.pk as edit_url %}
+              {% include "components/edit_link.html" with edit_label="Edit "|add:target.name %}
               {% endif %}
             </div>
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="5" class="muted">{% if has_filters %}No FortiGates match these filters.{% else %}No FortiGates connected.{% endif %}</td></tr>
+        <tr><td colspan="5" class="table-empty muted">{% if has_filters %}No FortiGates match these filters.{% else %}No FortiGates connected.{% endif %}</td></tr>
         {% endfor %}
       </tbody>
     </table>

@@ -108,7 +108,11 @@ def overview(request):
     if status:
         connections = connections.filter(enabled=status == "enabled")
         show_deployment = show_deployment and status == "enabled"
-    context.update(connections=list(connections), show_deployment=show_deployment)
+    connections = list(connections)
+    context.update(
+        connections=connections, show_deployment=show_deployment,
+        source_count=len(connections) + int(show_deployment),
+    )
     if not connection and not builtin:
         return render(request, "directory/overview.html", context)
 

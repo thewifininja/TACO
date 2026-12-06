@@ -44,17 +44,14 @@ The disposable hardware automation test passed on FortiOS 7.6.9. Before opting e
 
 ## Operator wish list
 
-1. **Dashboard.** Add a landing page with directory and FortiGate sync status, recent failures, pending approvals, and links to the relevant operator screens.
-2. **Logging.** Add a searchable activity view for administrator actions, sync runs, key generation and reveals, provisioning results, and approvals. Record actor, time, target, and outcome. Define retention and protect passphrases and credentials from log exposure.
-3. **Scoped administrators.** Per-user reveal and reset grants are available for local and remote keys. Source- and target-specific assignments remain an option for future scope.
-4. **Remote source schedules.** Configure an optional sync cadence per source. Show the last outcome and next run, retain manual sync, and prevent overlapping runs for the same source.
-5. **FortiGate schedules.** Profiles have periodic drift checks and input-triggered previews. Remote key writes can run after opt-in. Validate the automatic workflow on a disposable profile and keep held removals and ambiguous writes under manual review.
-6. **Large-change approval.** Let administrators set absolute and percentage thresholds for changes such as removals, rotations, and VLAN moves. Notify designated administrators and hold execution until an authorized operator approves the exact plan. Require a new review if the plan changes.
-7. **SMTP and customizable PSK delivery.** SMTP settings, removal approval alerts, an editable key delivery template, one-time links, manual sends, and opt-in policy onboarding are implemented. Verify live SMTP and recipient access during rollout.
+The dashboard, Activity, separate local and remote key permissions, directory schedules, FortiGate drift previews and opt-in remote provisioning, removal approval thresholds, and customizable direct key email are implemented.
 
-8. **Bulk key regeneration.** Let an administrator select users and review the affected keys, then run regeneration immediately or schedule it once for a specific date and time. Recheck the selection before execution and require a fresh approval if it changes. Coordinate replacement-key delivery with deployment. Recurring rotation is outside the pilot and can be reconsidered if a concrete use case comes up.
-
-Carry the removal guard into scheduled reconciliation before enabling unattended FortiGate writes. Design administrator notifications and PSK delivery together so they can share SMTP settings while retaining separate permissions, templates, and audit events.
+1. **Bulk key regeneration.** Preview and approve a selected set of users, then regenerate immediately or at a scheduled one-off time. Recheck the selection before execution and coordinate deployment with replacement-key delivery.
+2. **Source- and target-scoped operators.** Limit operator permissions to selected directory sources or FortiGates.
+3. **Broader change approvals.** Extend approval thresholds to other large changes, such as key replacements and VLAN moves.
+4. **Activity retention.** Make retention configurable for operator and infrastructure history.
+5. **Directory support.** Add Microsoft Entra ID and nested group membership.
+6. **Live rollout.** Measure a large live directory import, review existing FortiGate policies and capacity before opting profiles into automation, and verify the delivery path with real recipients. The 125,000-user, 10-profile benchmark used synthetic data.
 
 ## Progress log
 
@@ -152,6 +149,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-06 | Added browser-configured on-premises backup destinations. | Verified destination validation, scheduled PostgreSQL uploads, browser downloads, and archive decryption against disposable SFTP, encrypted SMB 3, FTP, and explicit FTPS servers. Configure a real destination and recovery passphrase before enabling a daily schedule. |
 | 2026-12-06 | Added an administrator opt-out for SFTP server identity verification. | Verified that OpenSSH accepted the opt-out workflow and that a mismatched pinned key was still refused. Existing destinations keep their saved host keys. |
 | 2026-12-06 | Rehearsed SFTP disaster recovery and polished the browser interface. | A scheduled backup from a disposable TACO instance matched the archive on OpenSSH. The browser rejected a wrong passphrase and restored into a fresh Docker Compose instance with different installation secrets. Verified administrator sign-in, both Wi-Fi keys, encrypted integration credentials, and pause/resume across a container restart. Reviewed 44 authenticated screens between 320 and 1440 pixels. |
+| 2026-12-06 | Aligned Dashboard, Remote User Sources, and Infrastructure with Local Users. | Checked review links, source selection and filters, and FortiGate actions with disposable data in Chrome at five widths from 320 to 1440 pixels. |
 
 ## Workstation development
 
