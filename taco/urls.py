@@ -1,8 +1,10 @@
 from django.contrib.auth.views import LogoutView
 from django.urls import path
 
+from accounts import email_settings, operators
 from accounts.setup import provision_administrator
-from credentials.views import edit_remote_psk, reveal_local_psk, reveal_remote_psk
+from credentials import delivery_views
+from credentials.views import edit_remote_psk, reset_local_psk, reset_remote_psk, reveal_local_psk, reveal_remote_psk
 from directory import group_views, local_views
 from directory import views as directory
 from infrastructure import views as infrastructure
@@ -14,6 +16,17 @@ urlpatterns = [
     path("", directory.overview, name="directory"),
     path("dashboard/", dashboard, name="dashboard"),
     path("activity/", activity, name="activity"),
+    path("operators/", operators.operators, name="operators"),
+    path("operators/new/", operators.operator_edit, name="operator_new"),
+    path("operators/administrators/new/", operators.operator_admin_new, name="operator_admin_new"),
+    path("operators/administrators/<int:pk>/disable/", operators.operator_admin_disable, name="operator_admin_disable"),
+    path("operators/password/", operators.operator_password, name="operator_password"),
+    path("operators/<int:pk>/", operators.operator_edit, name="operator_edit"),
+    path("settings/email/", email_settings.email_settings, name="email_settings"),
+    path("settings/email/test/", email_settings.email_test, name="email_test"),
+    path("settings/wifi-delivery/", delivery_views.settings_page, name="psk_delivery_settings"),
+    path("settings/wifi-delivery/test/", delivery_views.test_email, name="psk_delivery_test"),
+    path("wifi-key/", delivery_views.retrieve, name="psk_delivery_retrieve"),
     path("infrastructure/", infrastructure.infrastructure, name="infrastructure"),
     path("infrastructure/placement/", infrastructure.placement_preview, name="placement_preview"),
     path("infrastructure/fortigate/new/", infrastructure.target_connection, name="fortigate_new"),
@@ -29,7 +42,9 @@ urlpatterns = [
     path("infrastructure/fortigate/<uuid:pk>/policies/<int:policy_pk>/", infrastructure.deployment_policy, name="deployment_policy_edit"),
     path("remote-users/keys/generate/", directory.generate_remote_keys, name="generate_remote_keys"),
     path("remote-users/keys/<int:pk>/reveal/", reveal_remote_psk, name="reveal_remote_psk"),
+    path("remote-users/keys/<int:pk>/send/", delivery_views.manual, {"remote": True}, name="send_remote_psk"),
     path("remote-users/<int:pk>/psk/", edit_remote_psk, name="edit_remote_psk"),
+    path("remote-users/<int:pk>/psk/reset/", reset_remote_psk, name="reset_remote_psk"),
     path("remote-users/", directory.remote_users, name="remote_users"),
     path("directory/connections/add/", directory.add_connection, name="directory_connection_add"),
     path("directory/connections/sample/new/", directory.edit_connection, {"provider": "mock"}, name="directory_sample_new"),
@@ -44,6 +59,8 @@ urlpatterns = [
     path("local-users/<int:pk>/", local_views.local_user_edit, name="local_user_edit"),
     path("local-users/<int:pk>/psk/", local_views.local_user_edit, {"psk_only": True}, name="local_psk"),
     path("local-users/<int:pk>/psk/reveal/", reveal_local_psk, name="reveal_local_psk"),
+    path("local-users/<int:pk>/psk/reset/", reset_local_psk, name="reset_local_psk"),
+    path("local-users/keys/<int:pk>/send/", delivery_views.manual, {"remote": False}, name="send_local_psk"),
     path("user-groups/", group_views.user_groups, name="user_groups"),
     path("user-groups/add/", group_views.add_group, name="group_add"),
     path("user-groups/local/new/", group_views.local_group_edit, name="local_group_new"),

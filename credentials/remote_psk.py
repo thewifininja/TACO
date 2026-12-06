@@ -78,7 +78,7 @@ def save_constraints(connection_id, external_id, operator, *, mode, maximum, exp
 
 @transaction.atomic
 @sensitive_variables("encryption_key", "cipher")
-def issue_missing(connections, operator):
+def issue_missing(connections, operator, *, queue=True):
     connections = list(connections.select_for_update().order_by("pk"))
     issued = skipped = 0
     cipher = None
@@ -113,7 +113,8 @@ def issue_missing(connections, operator):
                 batch.clear()
         RemotePsk.objects.bulk_create(batch)
         issued += len(batch)
-        queue_remote_keys(connection.pk, existing.filter(pk__gt=last_existing).values("external_id"))
+        if queue:
+            queue_remote_keys(connection.pk, existing.filter(pk__gt=last_existing).values("external_id"))
     return issued, skipped
 
 
@@ -130,10 +131,10 @@ def reveal(pk, operator):
 
 
 @sensitive_variables("data", "plaintext")
-def decrypt(credential):
+def decrypt(credential, *, cipher=None):
     data = bytes(credential.ciphertext)
     try:
-        plaintext = AESGCM(load_key()).decrypt(
+        plaintext = (cipher if cipher is not None else AESGCM(load_key())).decrypt(
             data[:NONCE_SIZE], data[NONCE_SIZE:], binding(credential.connection_id, credential.external_id),
         )
     except (InvalidTag, ValueError):

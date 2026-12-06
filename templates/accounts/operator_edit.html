@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{% if adding_administrator %}Add system administrator{% elif access %}Edit operator{% else %}Add operator{% endif %} · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div>
+    <h1>{% if adding_administrator %}Add system administrator{% elif access %}Edit operator{% else %}Add operator{% endif %}</h1>
+    {% if access %}<p class="muted">{{ access.operator.get_username }}</p>{% endif %}
+    {% if adding_administrator %}<p class="muted">System administrators have full access to TACO, including Settings, Wi-Fi keys, and FortiGate deployment.</p>{% endif %}
+  </div>
+</header>
+<form class="card editor stack" method="post">
+  {% csrf_token %}
+  {% if user_form %}
+    {{ user_form.non_field_errors }}
+    {% for field in user_form %}
+    <div>{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<div class="muted">{{ field.help_text }}</div>{% endif %}</div>
+    {% endfor %}
+  {% endif %}
+  {% if permission_form %}
+  {{ permission_form.non_field_errors }}
+  <fieldset class="placement-section stack">
+    <legend>Wi-Fi key permissions</legend>
+    <p class="muted">Reset generates a replacement in TACO. Applying it to the FortiGate requires an administrator.</p>
+    {% for field in permission_form %}
+      {% if field.name != "enabled" %}
+      <div><label class="check">{{ field }} {{ field.label }}</label>{{ field.errors }}</div>
+      {% endif %}
+    {% endfor %}
+  </fieldset>
+  <div><label class="check">{{ permission_form.enabled }} {{ permission_form.enabled.label }}</label>{{ permission_form.enabled.errors }}</div>
+  {% endif %}
+  <div class="actions">
+    <button class="button primary" type="submit">{% if adding_administrator %}Add administrator{% else %}Save operator{% endif %}</button>
+    <a class="button secondary" href="{% url 'operators' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

@@ -10,8 +10,12 @@
 <form method="post" class="card editor stack">
   {% csrf_token %}
   {{ form.non_field_errors }}
-  <p>A successful sync checks for changes that affect FortiGate profiles. Review and apply any group membership changes in User Groups.</p>
+  <p>A successful sync checks for changes that affect FortiGate profiles.</p>
   <div>{{ form.interval_minutes.label_tag }}{{ form.interval_minutes }}{{ form.interval_minutes.errors }}</div>
+  <div><label class="check">{{ form.prepare_on_sync }} {{ form.prepare_on_sync.label }}</label>{{ form.prepare_on_sync.errors }}</div>
+  <p class="muted">This applies saved group mappings and generates keys for active users who need one. Existing keys are preserved.</p>
+  <div><label class="check">{{ form.compact_old_snapshots }} {{ form.compact_old_snapshots.label }}</label>{{ form.compact_old_snapshots.errors }}</div>
+  <p class="muted">Compaction discards old imported directory data. Sync history, stored keys, and identities still referenced by applied groups are retained.</p>
   {% if not connection.enabled %}
   <p class="muted">The source is disabled. Scheduled syncs resume when it is enabled.</p>
   {% elif connection.next_sync_at %}

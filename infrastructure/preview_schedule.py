@@ -7,9 +7,10 @@ from django.db.models import F, Q
 from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 
+from . import removal_alerts, removal_guard
 from .eligibility import evaluate_policies
 from .fortigate import DiscoveryError
-from .models import FortiGatePreviewRun, FortiGatePreviewSchedule
+from .models import FortiGate, FortiGatePreviewRun, FortiGatePreviewSchedule
 from .ownership import scope
 from .profile import policies_for, read_inventory
 from .provisioning import ProvisioningCheckError
@@ -62,6 +63,8 @@ def collect_result(target):
     return {
         "counts": dict(counts),
         "held_removals": len(removals.entries) if removals.held else 0,
+        "removal_fingerprint": removal_alerts.fingerprint(removals),
+        "held_placements": [entry["placement"] for entry in removals.entries] if removals.held else [],
         "changes": [
             {
                 "user": change.person.name, "source": change.person.source, "action": action,
@@ -75,6 +78,9 @@ def collect_result(target):
 
 @transaction.atomic
 def finish(run, *, result=None, error=""):
+    # Use the same lock order as live preview observations and target edits.
+    target_id = FortiGatePreviewSchedule.objects.values_list("target_id", flat=True).get(pk=run.schedule_id)
+    FortiGate.objects.select_for_update().only("pk").get(pk=target_id)
     schedule = FortiGatePreviewSchedule.objects.select_related("target").get(pk=run.schedule_id)
     current = (
         schedule.origin == schedule.target.origin and schedule.vdom == schedule.target.vdom
@@ -82,11 +88,22 @@ def finish(run, *, result=None, error=""):
     )
     if not current:
         error = "The selected FortiGate profile changed during this preview."
+    result = dict(result or {})
+    digest = result.pop("removal_fingerprint", None)
+    held_placements = result.pop("held_placements", None)
     updated = FortiGatePreviewRun.objects.filter(pk=run.pk, status=FortiGatePreviewRun.Status.RUNNING).update(
         status=FortiGatePreviewRun.Status.FAILED if error else FortiGatePreviewRun.Status.SUCCEEDED,
         error=error, result={} if error else result, finished_at=timezone.now(),
     )
     if updated:
+        if not error and held_placements:
+            removal_guard.remember_hold(schedule.target, held_placements)
+        if not error and digest is not None:
+            removal_alerts.observe(schedule.target, digest, result["held_removals"], run.started_at, preview=run)
+        if not error:
+            FortiGatePreviewSchedule.objects.filter(
+                pk=schedule.pk, auto_apply=True, auto_claim__isnull=True, auto_issue="",
+            ).update(auto_pending_at=timezone.now())
         # Keep the last successful preview even when newer runs all fail.
         last_success = schedule.runs.filter(status=FortiGatePreviewRun.Status.SUCCEEDED).values_list("pk", flat=True).first()
         recent = list(schedule.runs.values_list("pk", flat=True)[:HISTORY_LIMIT])

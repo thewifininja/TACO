@@ -26,6 +26,7 @@
     <legend>Wi-Fi key constraints</legend>
     <div class="policy-field-grid key-client-limit">
       {% include "infrastructure/policy_field.html" with field=form.client_limit_mode %}
+      <div><label class="check">{{ form.deliver_new_remote_keys }} {{ form.deliver_new_remote_keys.label }}</label>{{ form.deliver_new_remote_keys.errors }}</div>
       <div class="key-client-maximum{% if form.max_key_clients.errors %} has-errors{% endif %}">
         {% include "infrastructure/policy_field.html" with field=form.max_key_clients %}
       </div>

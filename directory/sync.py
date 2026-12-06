@@ -1,13 +1,14 @@
 import logging
 from datetime import timedelta
-from uuid import uuid4
+from itertools import batched
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import DirectoryGroup, Identity, Membership, OrgUnit, SyncRun
+from .models import DirectoryConnection, DirectoryGroup, Identity, Membership, OrgUnit, SyncRun
 from .providers import DirectoryImportError, DirectoryProvider
 
 
@@ -62,10 +63,10 @@ def save_snapshot(run, snapshot):
     ])
     groups_by_id = {group.external_id: group for group in groups}
     identities_by_id = {identity.external_id: identity for identity in identities}
-    Membership.objects.bulk_create([
-        Membership(identity=identities_by_id[user], group=groups_by_id[group])
-        for user, group in snapshot.memberships
-    ])
+    for batch in batched(snapshot.memberships, 2000):
+        Membership.objects.bulk_create([
+            Membership(identity=identities_by_id[user], group=groups_by_id[group]) for user, group in batch
+        ])
 
 
 @transaction.atomic
@@ -78,13 +79,19 @@ def claim_sync(source=None):
     if run:
         run.status = SyncRun.Status.RUNNING
         run.claim_id = uuid4()
-        run.leased_until = timezone.now() + timedelta(minutes=6)
+        run.leased_until = timezone.now() + timedelta(minutes=35)
         run.save(update_fields=["status", "claim_id", "leased_until"])
     return run
 
 
 @transaction.atomic
 def finish_sync(claim, *, snapshot=None, error=""):
+    try:
+        source_id = UUID(hex=claim.source)
+    except ValueError:
+        connection = None
+    else:
+        connection = DirectoryConnection.objects.select_for_update().filter(pk=source_id).first()
     run = SyncRun.objects.select_for_update().filter(pk=claim.pk, claim_id=claim.claim_id).first()
     if run is None:
         return
@@ -107,6 +114,27 @@ def finish_sync(claim, *, snapshot=None, error=""):
     run.leased_until = None
     run.save(update_fields=["status", "error", "finished_at", "claim_id", "leased_until", "content_digest"])
     if run.status == SyncRun.Status.SUCCEEDED and snapshot is not None:
+        if connection and connection.enabled and connection.prepare_on_sync:
+            from accounts.activity import record_activity
+            from credentials.psk import PskError
+            from credentials.remote_psk import issue_missing
+            from infrastructure.preview_events import active_policies, queue_profiles
+
+            from .membership import MembershipError, reconcile_source_memberships
+
+            try:
+                reconciled = reconcile_source_memberships(connection, run)
+                issued, _ = issue_missing(DirectoryConnection.objects.filter(pk=connection.pk), None, queue=False)
+            except (MembershipError, PskError) as exc:
+                raise DirectoryImportError(f"Automatic directory preparation failed. {exc}") from None
+            if reconciled or issued or recovered or not previous or previous.content_digest != run.content_digest:
+                queue_profiles(active_policies().filter(remote_group__connection=connection))
+            if reconciled or issued:
+                record_activity(
+                    None, "Automatic directory preparation", connection.name,
+                    detail=f"{issued} new keys issued", administrator_only=True,
+                )
+            return
         from .sync_changes import queue_changed_profiles
 
         queue_changed_profiles(run, previous, recovered=recovered)

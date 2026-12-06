@@ -1,8 +1,10 @@
+from datetime import timedelta
 from uuid import uuid4
 
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 from credentials.models import MAX_KEY_CLIENTS, KeyClientLimit
 
@@ -46,6 +48,7 @@ class DeploymentPolicy(models.Model):
     max_profile_keys = models.PositiveIntegerField()
     approved_groups = models.JSONField(default=list)
     allow_create = models.BooleanField(default=False)
+    deliver_new_remote_keys = models.BooleanField(default=False)
     prefix = models.CharField(max_length=27, blank=True)
     client_limit_mode = models.CharField(max_length=9, choices=KeyClientLimit.choices, default=KeyClientLimit.DEFAULT)
     max_key_clients = models.PositiveIntegerField(
@@ -173,6 +176,19 @@ class FortiGatePreviewSchedule(models.Model):
     interval_minutes = models.PositiveIntegerField(null=True, validators=[MinValueValidator(15), MaxValueValidator(10080)])
     next_run_at = models.DateTimeField(null=True, db_index=True)
     change_pending_at = models.DateTimeField(null=True, db_index=True)
+    auto_apply = models.BooleanField(default=False)
+    auto_pending_at = models.DateTimeField(null=True, db_index=True)
+    auto_claim = models.UUIDField(null=True, editable=False)
+    auto_started_at = models.DateTimeField(null=True, editable=False)
+    auto_dirty = models.BooleanField(default=False, editable=False)
+    auto_issue = models.CharField(max_length=255, blank=True)
+    auto_held_placements = models.JSONField(default=list, blank=True)
+
+    @property
+    def auto_interrupted(self):
+        return bool(self.auto_claim and (
+            not self.auto_started_at or self.auto_started_at <= timezone.now() - timedelta(minutes=10)
+        ))
 
     class Meta:
         constraints = [
@@ -207,4 +223,22 @@ class FortiGatePreviewRun(models.Model):
             models.UniqueConstraint(
                 fields=["schedule"], condition=models.Q(status="running"), name="one_running_fortigate_preview",
             ),
+        ]
+
+
+class FortiGateRemovalAlert(models.Model):
+    target = models.ForeignKey(FortiGate, on_delete=models.CASCADE)
+    origin = models.URLField(max_length=255)
+    vdom = models.CharField(max_length=35)
+    profile = models.CharField(max_length=100)
+    preview = models.ForeignKey(FortiGatePreviewRun, null=True, on_delete=models.SET_NULL)
+    observed_at = models.DateTimeField()
+    fingerprint = models.CharField(max_length=64, blank=True)
+    removal_count = models.PositiveIntegerField(default=0)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["target", "origin", "vdom", "profile"], name="unique_fortigate_removal_alert"),
         ]

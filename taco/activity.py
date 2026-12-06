@@ -21,12 +21,13 @@ from .list_forms import OperatorListFilter
 from .views import require_operator
 
 
-KINDS = {"directory": "Directory sync", "preview": "FortiGate preview", "manual": "Manual activity"}
+KINDS = {"directory": "Directory sync", "preview": "FortiGate preview", "automatic": "Automation", "manual": "Manual activity"}
 STATUSES = {"succeeded": "Succeeded", "failed": "Failed", "running": "Running", "queued": "Queued"}
 PSK_ACTIONS = {
     PskEvent.Action.GENERATED: "Wi-Fi key generated",
     PskEvent.Action.MANUAL: "Wi-Fi key entered manually",
     PskEvent.Action.REVEALED: "Wi-Fi key revealed",
+    PskEvent.Action.RESET: "Wi-Fi key reset",
     PskEvent.Action.CONSTRAINT: "Wi-Fi key client limit changed",
 }
 
@@ -72,7 +73,7 @@ def streams(user, sources):
     )
     manual = OperatorActivity.objects.all() if user.is_superuser else OperatorActivity.objects.filter(administrator_only=False)
     yield "manual", projection(
-        manual, "operator", "manual", when=F("occurred_at"), subject=F("subject"),
+        manual.exclude(action__startswith="Automatic "), "operator", "manual", when=F("occurred_at"), subject=F("subject"),
         actor=F("operator__username"), action=F("action"), detail=F("detail"), status=F("status"),
     )
     yield "manual", projection(
@@ -84,6 +85,11 @@ def streams(user, sources):
     if not user.is_superuser:
         return
 
+    yield "automatic", projection(
+        manual.filter(action__startswith="Automatic "), "operator", "automatic",
+        when=F("occurred_at"), subject=F("subject"), actor=Value("Worker"),
+        action=F("action"), detail=F("detail"), status=F("status"),
+    )
     yield "preview", projection(
         FortiGatePreviewRun.objects.all(), "preview", "preview",
         when=Coalesce("finished_at", "started_at"), subject=Concat("schedule__target__name", Value(" · "), "schedule__profile"),
@@ -162,7 +168,7 @@ def activity_links(page, sources):
 @require_safe
 def activity(request):
     require_operator(request)
-    kinds = KINDS if request.user.is_superuser else {key: value for key, value in KINDS.items() if key != "preview"}
+    kinds = KINDS if request.user.is_superuser else {key: KINDS[key] for key in ("directory", "manual")}
     filters = OperatorListFilter(request.GET, placeholder="Search activity, targets, or operators", columns=[
         ("kind", "Filter by event type", [("", "All event types"), *kinds.items()]),
         ("status", "Filter by status", [("", "All statuses"), *STATUSES.items()]),

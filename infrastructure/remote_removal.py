@@ -1,5 +1,7 @@
+from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
+from itertools import batched
 
 from django.core import signing
 
@@ -27,37 +29,50 @@ def candidates(target, policy, eligibility, inventory):
     if not application_is_current(application, rule, run):
         return
     groups = {group["name"]: group for group in profile_groups(target, inventory)}
+    names = {name: Counter(group["key_names"]) for name, group in groups.items()}
     applied = set(mapped.members.values_list("identity__external_id", flat=True))
     still_matched = {
         row.person.external_id for row in eligibility if row.person.connection_id == connection.pk
     }
-    for placement in FortiGateKeyPlacement.objects.filter(
+    placements = FortiGateKeyPlacement.objects.filter(
         **scope(target), policy=policy, remote_key__connection=connection,
-    ).select_related("remote_key").defer("remote_key__ciphertext"):
-        external_id = placement.remote_key.external_id
-        if external_id in applied or external_id in still_matched:
-            continue
-        group = groups.get(placement.group)
-        if not group or group["vlan"] != placement.vlan or group["key_names"].count(placement.entry) != 1:
-            continue
-        identity = run.identities.filter(external_id=external_id).only("display_name", "email").first()
-        person = Person(
-            identity.display_name if identity else placement.entry, identity.email if identity else external_id,
-            connection.name, "Removed from applied group", connection_id=connection.pk, external_id=external_id,
-        )
-        data = {
-            "target": str(target.pk), "origin": target.origin,
-            "profile": target.profile, "vdom": target.vdom, "policy": policy.pk,
-            "policy_revision": policy.updated_at.isoformat(), "kind": "remove",
-            "placement": placement.pk, "group": placement.group, "entry": placement.entry,
-            "vlan": placement.vlan, "application": application.pk, "group_inventory": group,
+    ).select_related("remote_key").defer("remote_key__ciphertext")
+    eligible = (
+        placement for placement in placements.iterator(chunk_size=2000)
+        if placement.remote_key.external_id not in applied and placement.remote_key.external_id not in still_matched
+        and placement.group in groups and groups[placement.group]["vlan"] == placement.vlan
+        and names[placement.group][placement.entry] == 1
+    )
+    for batch in batched(eligible, 2000):
+        identities = {
+            identity.external_id: identity for identity in run.identities.filter(
+                external_id__in=[placement.remote_key.external_id for placement in batch],
+            ).only("external_id", "display_name", "email")
         }
-        change = PolicyChange(
-            person, "Remove", "The user was removed from the applied group and has no other matching policy on this profile.",
-            group=placement.group, entry=placement.entry, managed=True, management_action="remove",
-            policy=policy,
-        )
-        yield change, data
+        for placement in batch:
+            yield removal_candidate(target, policy, connection, placement, application, groups[placement.group], identities)
+
+
+def removal_candidate(target, policy, connection, placement, application, group, identities):
+    external_id = placement.remote_key.external_id
+    identity = identities.get(external_id)
+    person = Person(
+        identity.display_name if identity else placement.entry, identity.email if identity else external_id,
+        connection.name, "Removed from applied group", connection_id=connection.pk, external_id=external_id,
+    )
+    data = {
+        "target": str(target.pk), "origin": target.origin,
+        "profile": target.profile, "vdom": target.vdom, "policy": policy.pk,
+        "policy_revision": policy.updated_at.isoformat(), "kind": "remove",
+        "placement": placement.pk, "group": placement.group, "entry": placement.entry,
+        "vlan": placement.vlan, "application": application.pk, "group_inventory": group,
+    }
+    change = PolicyChange(
+        person, "Remove", "The user was removed from the applied group and has no other matching policy on this profile.",
+        group=placement.group, entry=placement.entry, managed=True, management_action="remove",
+        policy=policy,
+    )
+    return change, data
 
 
 def proposals(target, policy, eligibility, inventory, operator):

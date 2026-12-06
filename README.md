@@ -1,8 +1,8 @@
 # TACO
 
-Trusted Access and Credential Orchestration is a self-hosted project for turning identity policy into managed network access. Google Workspace is the first directory integration. WPA2 multiple pre-shared keys (MPSKs) on FortiGate are the first planned network workflow.
+Trusted Access and Credential Orchestration is a self-hosted application for turning identity policy into managed network access. The first workflow imports Google Workspace users and manages WPA2 multiple pre-shared keys (MPSKs) on FortiGate.
 
-The pilot provides a custom operator interface for directory sync and previews for group and OU membership mappings. The Local Users screen manages identities and group memberships directly and lets administrators generate and reveal Wi-Fi PSKs. External sync starts with mock data. Add named Google Workspace connections from Remote User Sources for read-only sync, or use a named sample connection to test remote group mappings. Infrastructure includes a FortiGate placement preview and read-only inventory discovery.
+TACO supports scheduled directory sync, scoped operators, group and OU mappings, FortiGate previews, and opt-in provisioning with removal approval holds. Administrators can deliver verified keys through emailed one-time HTTPS links. The install starts with a sample directory, so you can test the UI before connecting real infrastructure.
 
 ## Run locally
 
@@ -22,7 +22,7 @@ docker compose build web
 docker compose up -d --no-build --wait
 ```
 
-Open [TACO on localhost](http://localhost:8000), create the administrator account. Once signed in, open the sample source under **Remote User Sources** and select **Sync directory**. The [deployment guide](docs/deployment.md) covers the service and storage mappings, Google setup, and the pilot workflow.
+Open [TACO on localhost](https://localhost:8000) and create the administrator account. The setup script generates a self-signed certificate at `secrets/tls.crt`. Trust that local certificate in your browser before signing in. Once signed in, open the sample source under **Remote User Sources** and select **Sync directory**. The [deployment guide](docs/deployment.md) covers certificate setup, service and storage mappings, Google setup, and the pilot workflow.
 
 To move an existing installation, use the [recovery instructions](docs/deployment.md#operate-and-recover) with your PostgreSQL backup, matching secret files, and local Compose configuration.
 

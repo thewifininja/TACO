@@ -1,6 +1,9 @@
+from uuid import uuid4
+
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 
 MAX_KEY_CLIENTS = 65535
@@ -50,6 +53,7 @@ class PskEvent(models.Model):
         GENERATED = "generated", "Generated"
         MANUAL = "manual", "Entered manually"
         REVEALED = "revealed", "Revealed"
+        RESET = "reset", "Reset"
         CONSTRAINT = "constraint", "Client limit updated"
 
     credential = models.ForeignKey(LocalPsk, on_delete=models.PROTECT, related_name="events")
@@ -103,7 +107,38 @@ class RemotePskChange(models.Model):
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     action = models.CharField(max_length=10, choices=[
         (PskEvent.Action.GENERATED, "Generated"),
+        (PskEvent.Action.RESET, "Reset"),
         (PskEvent.Action.MANUAL, "Entered manually"),
         (PskEvent.Action.CONSTRAINT, "Client limit updated"),
     ])
     occurred_at = models.DateTimeField(auto_now_add=True)
+class PskDeliverySettings(models.Model):
+    enabled = models.BooleanField(default=False)
+    subject = models.CharField(max_length=180, default="Your Wi-Fi key")
+    body = models.TextField(default="Hi ${name},\n\nOpen this link to retrieve your Wi-Fi key: ${link}\n\nThe link expires after 48 hours.")
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class PskDelivery(models.Model):
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        SENDING = "sending", "Sending"
+        SENT = "sent", "Sent"
+        FAILED = "failed", "Failed"
+        CANCELED = "canceled", "Canceled"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    placement = models.ForeignKey("infrastructure.FortiGateKeyPlacement", null=True, on_delete=models.SET_NULL)
+    first_remote_key = models.OneToOneField(RemotePsk, null=True, on_delete=models.PROTECT)
+    revision = models.PositiveIntegerField()
+    recipient = models.EmailField()
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    claimed_at = models.DateTimeField(null=True)
+    available_at = models.DateTimeField(default=timezone.now)
+    sent_at = models.DateTimeField(null=True)
+    redeemed_at = models.DateTimeField(null=True)
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED)
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "available_at", "created_at"])]

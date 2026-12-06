@@ -12,8 +12,19 @@
 <form method="post" class="card editor stack">
   {% csrf_token %}
   {{ form.profile_scope }}{{ form.profile_scope.errors }}{{ form.non_field_errors }}
-  <p>Input changes can trigger a preview even when periodic drift checks are off. To apply a change, open a fresh live preview and review it there.</p>
+  <p>Input changes can trigger a preview even when periodic drift checks are off.</p>
   <div>{{ form.interval_minutes.label_tag }}{{ form.interval_minutes }}{{ form.interval_minutes.errors }}</div>
+  <div><label class="check">{{ form.auto_apply }} {{ form.auto_apply.label }}</label>{{ form.auto_apply.errors }}</div>
+  <p class="muted">Automation uses current directory mappings and profile policies. Held removals and unconfirmed ownership require review.</p>
+  {% if schedule.auto_issue or schedule.auto_interrupted %}
+  <p class="notice">Automation paused. {{ schedule.auto_issue|default:"The last attempt was interrupted. Check live inventory before resuming." }}</p>
+  <div><label class="check">{{ form.resume_auto_apply }} {{ form.resume_auto_apply.label }}</label></div>
+  {% elif schedule.auto_claim %}
+  <p class="muted">An automatic apply is in progress.</p>
+  {% endif %}
+  {% if schedule.auto_held_placements %}
+  <p class="notice">{{ schedule.auto_held_placements|length }} proposed removal{{ schedule.auto_held_placements|length|pluralize }} held for manual review.</p>
+  {% endif %}
   {% if schedule.next_run_at %}
     <p class="muted">Next run <time data-local-time datetime="{{ schedule.next_run_at|date:'c' }}">{{ schedule.next_run_at|utc|date:"M j, Y · H:i T" }}</time></p>
   {% else %}

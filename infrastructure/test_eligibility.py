@@ -547,10 +547,16 @@ class SyncPreviewTests(TestCase):
     def test_large_removal_requires_exact_batch_approval(self):
         from unittest.mock import patch
 
+        from accounts.models import SmtpSettings
         from credentials.models import RemotePsk
         from directory.models import RemoteGroupApply, RemoteGroupRule
 
-        from .models import FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateRemovalThreshold
+        from .models import FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateRemovalAlert, FortiGateRemovalThreshold
+
+        SmtpSettings.objects.create(
+            pk=1, enabled=True, host="smtp.example.test", sender="taco@example.test",
+            recipients=["admin@example.test"], base_url="https://taco.example.test",
+        )
 
         connection = DirectoryConnection.objects.create(name="Workspace")
         queue_sync(self.admin, connection.source)
@@ -594,6 +600,8 @@ class SyncPreviewTests(TestCase):
             response = self.client.post(self.url, {"policy": policy.pk})
             held = response.context["large_removal_approval"]
             self.assertContains(response, "Large removal plan held")
+            self.assertEqual(FortiGateRemovalAlert.objects.get().removal_count, 2)
+            self.assertIsNotNone(FortiGateRemovalAlert.objects.get().next_attempt_at)
             self.assertNotContains(response, "Remove key</button>")
             self.assertContains(self.client.post(self.url, {"management_approval": ordinary}), "exceed a profile threshold")
             individual.assert_not_called()
@@ -605,6 +613,7 @@ class SyncPreviewTests(TestCase):
             self.assertEqual((unlimited["max_removals"], unlimited["max_percent"]), (0, 0))
             response = self.client.get(self.url)
             self.assertIsNone(response.context["large_removal_approval"])
+            self.assertIsNone(FortiGateRemovalAlert.objects.get().next_attempt_at)
             self.assertTrue(all(change.management_approval for change in response.context["policy_preview"]))
             self.assertContains(self.client.post(self.url, {"large_removal_approval": held}), "changed or expired")
             batch.assert_not_called()
@@ -637,5 +646,6 @@ class SyncPreviewTests(TestCase):
             self.assertRedirects(self.client.post(self.url, {"large_removal_approval": fresh}), self.url)
             self.assertEqual(batch.call_args.args[-1], [("Remote", "old-a"), ("Remote", "old-b")])
             self.assertEqual(FortiGateKeyRemoval.objects.count(), 2)
+            self.assertIsNone(FortiGateRemovalAlert.objects.get().next_attempt_at)
             self.assertContains(self.client.post(self.url, {"large_removal_approval": fresh}), "changed or expired")
             batch.assert_called_once()

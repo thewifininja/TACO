@@ -14,17 +14,22 @@ from directory.models import DirectoryConnection, Identity, LocalIdentity
 from taco.views import require_operator
 
 from . import psk, remote_psk
-from .forms import GeneratePskForm, KeyConstraintsForm, ManualPskForm
-from .models import PskEvent, RemotePsk
+from .forms import GeneratePskForm, KeyConstraintsForm, ManualPskForm, PskForm, PskGenerationSettingsForm
+from .models import LocalPsk, PskEvent, RemotePsk
+
+
+def require_key_permission(request, permission):
+    require_operator(request)
+    access = request.key_access
+    if not request.user.is_superuser and not (access and getattr(access, permission)):
+        raise PermissionDenied
 
 
 @login_required
 @never_cache
 @require_POST
 def reveal_local_psk(request, pk):
-    require_operator(request)
-    if not request.user.is_superuser:
-        raise PermissionDenied
+    require_key_permission(request, "reveal_local")
 
     identity = get_object_or_404(LocalIdentity, pk=pk)
     try:
@@ -38,9 +43,7 @@ def reveal_local_psk(request, pk):
 @never_cache
 @require_POST
 def reveal_remote_psk(request, pk):
-    require_operator(request)
-    if not request.user.is_superuser:
-        raise PermissionDenied
+    require_key_permission(request, "reveal_remote")
     try:
         plaintext = remote_psk.reveal(pk, request.user)
     except RemotePsk.DoesNotExist:
@@ -50,15 +53,7 @@ def reveal_remote_psk(request, pk):
     return JsonResponse({"key": plaintext})
 
 
-@login_required
-@never_cache
-@sensitive_post_parameters("manual-key")
-@sensitive_variables("plaintext")
-@require_http_methods(["GET", "HEAD", "POST"])
-def edit_remote_psk(request, pk):
-    require_operator(request)
-    if not request.user.is_superuser:
-        raise PermissionDenied
+def active_remote_user(pk):
     snapshot_identity = get_object_or_404(Identity.objects.select_related("run"), pk=pk)
     try:
         source_id = UUID(snapshot_identity.run.source)
@@ -70,6 +65,70 @@ def edit_remote_psk(request, pk):
     identity = remote_psk.active_identity(connection, snapshot_identity.external_id)
     if identity is None:
         raise Http404
+    return identity, connection
+
+
+@sensitive_variables("plaintext")
+def confirm_reset(request, identity, credential, list_route, save, settings):
+    form = PskForm(credential, request.POST if request.method == "POST" else None)
+    if form.is_valid():
+        generator = PskGenerationSettingsForm.from_saved(settings)
+        if not generator.is_valid():
+            form.add_error(None, "The saved Wi-Fi key generation settings need administrator review.")
+        else:
+            try:
+                plaintext = generator.generate_key()
+                save(plaintext, form.cleaned_data["revision"])
+            except psk.PskError as error:
+                form.add_error(None, str(error))
+            else:
+                messages.success(request, "Wi-Fi key reset in TACO. FortiGate deployment requires administrator approval.")
+                return redirect(list_route)
+    return render(request, "credentials/reset_psk.html", {
+        "identity": identity, "form": form, "back_url": reverse(list_route),
+    })
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def reset_local_psk(request, pk):
+    require_key_permission(request, "reset_local")
+    credential = get_object_or_404(
+        LocalPsk.objects.select_related("identity").defer("ciphertext"), identity_id=pk, identity__enabled=True,
+    )
+    return confirm_reset(
+        request, credential.identity, credential, "local_users",
+        lambda value, revision: psk.save(pk, request.user, value, PskEvent.Action.RESET, revision), {},
+    )
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def reset_remote_psk(request, pk):
+    require_key_permission(request, "reset_remote")
+    identity, connection = active_remote_user(pk)
+    credential = get_object_or_404(RemotePsk.objects.defer("ciphertext"), connection=connection, external_id=identity.external_id)
+    return confirm_reset(
+        request, identity, credential, "remote_users",
+        lambda value, revision: remote_psk.save(
+            connection.pk, identity.external_id, request.user, value, PskEvent.Action.RESET, revision,
+        ),
+        connection.psk_generation_settings,
+    )
+
+
+@login_required
+@never_cache
+@sensitive_post_parameters("manual-key")
+@sensitive_variables("plaintext")
+@require_http_methods(["GET", "HEAD", "POST"])
+def edit_remote_psk(request, pk):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    identity, connection = active_remote_user(pk)
     credential = RemotePsk.objects.filter(connection=connection, external_id=identity.external_id).defer("ciphertext").first()
     action = request.POST.get("action") if request.method == "POST" else None
     generate_form = GeneratePskForm(

@@ -1,7 +1,9 @@
 from dataclasses import dataclass
+from itertools import batched
 
 from django.core import signing
 from django.db import transaction
+from django.db.models import Q
 
 from infrastructure.preview_events import active_policies, queue_profiles
 
@@ -106,3 +108,50 @@ def apply_preview(group, operator, token):
 
 def matching_snapshot(group):
     return latest_success(group.connection.source)
+
+
+def reconcile_source_memberships(connection, snapshot):
+    groups = list(RemoteUserGroup.objects.filter(connection=connection).select_for_update().order_by("pk"))
+    rules = RemoteGroupRule.objects.filter(group__in=groups).select_related("group").order_by("pk")
+    reconciled = False
+    for rule in rules:
+        group = rule.group
+        last = group.applications.select_related("snapshot").only(
+            "snapshot_id", "snapshot__content_digest", "rule_revision",
+        ).order_by("-pk").first()
+        if application_is_current(last, rule, snapshot):
+            continue
+        desired = snapshot.identities.filter(suspended=False).order_by()
+        if rule.source_group_id:
+            selector = snapshot.groups.filter(external_id=rule.source_group_id).first()
+            if selector is None:
+                raise MembershipError(f'The source group mapped to "{group.name}" is missing.')
+            desired = desired.filter(groups=selector)
+        else:
+            selector = snapshot.org_units.filter(external_id=rule.source_ou_id).first()
+            if selector is None:
+                raise MembershipError(f'The source OU mapped to "{group.name}" is missing.')
+            if rule.include_descendants:
+                prefix = selector.path.rstrip("/") + "/"
+                desired = desired.filter(Q(org_unit=selector) | Q(org_unit__path__startswith=prefix))
+            else:
+                desired = desired.filter(org_unit=selector)
+
+        current = dict(group.members.order_by().values_list("identity__external_id", "pk"))
+        added = kept = 0
+        for batch in batched(desired.values_list("external_id", "pk").iterator(chunk_size=2000), 2000):
+            additions = []
+            for external_id, identity_id in batch:
+                if current.pop(external_id, None) is None:
+                    additions.append(RemoteGroupMember(group_id=group.pk, identity_id=identity_id))
+                else:
+                    kept += 1
+            RemoteGroupMember.objects.bulk_create(additions)
+            added += len(additions)
+        for batch in batched(current.values(), 2000):
+            group.members.filter(pk__in=batch).delete()
+        RemoteGroupApply.objects.create(
+            group=group, snapshot=snapshot, rule_revision=rule.revision, added=added, removed=len(current), kept=kept,
+        )
+        reconciled = True
+    return reconciled

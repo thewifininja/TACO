@@ -22,6 +22,7 @@ class SyncRun(models.Model):
     error = models.CharField(max_length=240, blank=True)
     content_digest = models.CharField(max_length=64, blank=True)
     scheduled = models.BooleanField(default=False)
+    snapshot_compacted_at = models.DateTimeField(null=True, editable=False)
 
     class Meta:
         constraints = [
@@ -139,6 +140,8 @@ class DirectoryConnection(models.Model):
     subject = models.EmailField()
     encrypted_key = models.BinaryField(editable=False)
     psk_generation_settings = models.JSONField(default=dict, blank=True)
+    prepare_on_sync = models.BooleanField(default=False)
+    compact_old_snapshots = models.BooleanField(default=False)
     enabled = models.BooleanField(default=True)
     sync_interval_minutes = models.PositiveIntegerField(null=True)
     next_sync_at = models.DateTimeField(null=True, db_index=True)

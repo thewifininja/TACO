@@ -258,6 +258,19 @@ def add_key_to_group(origin, vdom, token, ca_file, profile, group, entry, passph
     )
 
 
+@sensitive_variables("token", "keys", "passphrase", "commands")
+def add_keys_to_group(origin, vdom, token, ca_file, profile, group, keys, *, skip_certificate_validation=False):
+    commands = []
+    for entry, passphrase, mode, maximum in keys:
+        edit = key_edit_commands(profile, group, entry, mode, maximum)
+        if not commands:
+            commands.extend(edit[:5])
+        commands.extend(edit[5:])
+        commands.extend(["set key-type wpa2-personal", f'set passphrase "{script_passphrase(passphrase)}"', "next"])
+    commands.extend(["end", "next", "end", "next", "end", ""])
+    upload_config_script(origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation)
+
+
 @sensitive_variables("token")
 def remove_key_from_group(origin, vdom, token, ca_file, profile, group, entry, *, skip_certificate_validation=False):
     remove_keys_from_profile(

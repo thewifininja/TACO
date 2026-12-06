@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Disable administrator · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Disable administrator</h1><p class="muted">{{ account.get_username }}</p></div>
+</header>
+<form class="card editor stack" method="post">
+  {% csrf_token %}
+  {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+  {% if account.is_active %}
+  <p>This account will be signed out and lose access to TACO.</p>
+  {% else %}
+  <p>This account is already disabled.</p>
+  {% endif %}
+  <div class="actions">
+    {% if account.is_active %}<button class="button primary" type="submit">Disable administrator</button>{% endif %}
+    <a class="button secondary" href="{% url 'operators' %}">Back to Operators</a>
+  </div>
+</form>
+{% endblock %}

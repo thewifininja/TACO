@@ -6,12 +6,13 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import SmtpSettings
 from credentials.models import LocalPsk, RemotePsk
 from directory.models import DirectoryConnection, LocalGroup, LocalIdentity, RemoteGroupApply, RemoteGroupRule, RemoteUserGroup
 from directory.providers import MockWorkspace
 from directory.sync import latest_success, process_one as sync_directory, queue_sync
 
-from . import preview_schedule
+from . import preview_schedule, removal_alerts
 from .fortigate import DiscoveryError
 from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGatePreviewRun, FortiGatePreviewSchedule
 from .ownership import scope
@@ -125,6 +126,10 @@ class PreviewScheduleTests(TestCase):
         self.assertEqual(original.result, {})
 
     def test_saved_preview_reports_a_removal_hold_without_signing(self):
+        SmtpSettings.objects.create(
+            pk=1, enabled=True, host="smtp.example.test", sender="taco@example.test",
+            recipients=["admin@example.test"], base_url="https://taco.example.test",
+        )
         connection = DirectoryConnection.objects.create(name="Dummy source", provider=DirectoryConnection.Provider.MOCK)
         queue_sync(self.admin, connection.source)
         self.assertTrue(sync_directory(MockWorkspace(), source=connection.source))
@@ -156,4 +161,14 @@ class PreviewScheduleTests(TestCase):
         run = FortiGatePreviewRun.objects.get()
         self.assertEqual(run.result["counts"], {"Remove": 1})
         self.assertEqual(run.result["held_removals"], 1)
+        self.assertEqual(FortiGateKeyPlacement.objects.count(), 1)
+        self.assertEqual(run.schedule.auto_held_placements, [FortiGateKeyPlacement.objects.get().pk])
+        with patch("accounts.smtp.send") as send:
+            self.assertTrue(removal_alerts.process_one())
+            body = send.call_args.args[2]
+            self.assertIn("https://taco.example.test" + reverse("fortigate_preview_run", args=[self.target.pk, run.pk]), body)
+            self.assertIn("https://taco.example.test" + reverse("fortigate_sync_preview", args=[self.target.pk]), body)
+            self.assertNotIn("dummy-entry", body)
+            self.assertFalse(removal_alerts.process_one())
+            send.assert_called_once()
         self.assertEqual(FortiGateKeyPlacement.objects.count(), 1)

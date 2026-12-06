@@ -18,13 +18,13 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_http_methods, require_safe
 
 from accounts.activity import record_activity
-from credentials import psk, remote_psk
+from credentials import delivery, psk, remote_psk
 from credentials.models import KeyClientLimit, LocalPsk
 from directory.models import DirectoryConnection, LocalIdentity, RemoteUserGroup
 from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
 
-from . import ownership, remote_apply, remote_removal, removal_guard
+from . import ownership, remote_apply, remote_removal, removal_alerts, removal_guard
 from .eligibility import evaluate_policies
 from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, create_group_with_keys, remove_key_from_group, remove_keys_from_profile, replace_key_passphrase, update_key_client_limit
 from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, PreviewScheduleForm, RemovalThresholdForm, policy_values
@@ -377,9 +377,14 @@ def apply_remote_group(target_id, signed_plan, operator):
                 target.origin, target.vdom, token, ca_path, target.profile, approved["group"], *key, **options,
             )
     remote_apply.verify_group(profile_request(target, include_key_names=True), target.profile, approved)
+    placements = []
     for external_id, credential in credentials.items():
         if external_id in approved["entries"]:
-            ownership.record(target, credential, approved["group"], approved["entries"][external_id], approved["vlan"], operator, remote=True, policy=policy, deployed_revision=approved["revisions"][external_id][0])
+            placements.append(ownership.record(
+                target, credential, approved["group"], approved["entries"][external_id],
+                approved["vlan"], operator, remote=True, policy=policy, deployed_revision=approved["revisions"][external_id][0],
+            ))
+    delivery.queue_first_deployments(policy, placements)
     return policy, approved["group"], len(keys)
 
 
@@ -437,6 +442,7 @@ def preview_schedule(request, pk):
     form = PreviewScheduleForm(request.POST if posted else None, initial={
         "profile_scope": signing.dumps(profile_scope, salt="fortigate-preview-schedule"),
         "interval_minutes": schedule.interval_minutes if schedule else None,
+        "auto_apply": bool(schedule and schedule.auto_apply),
     })
     if posted and form.is_valid():
         try:
@@ -447,13 +453,25 @@ def preview_schedule(request, pk):
             form.add_error(None, "The selected profile changed. Open its preview schedule again.")
         else:
             interval = form.cleaned_data["interval_minutes"]
-            if schedule is None and interval is not None:
+            automatic = form.cleaned_data["auto_apply"]
+            if schedule is None and (interval is not None or automatic):
                 schedule = FortiGatePreviewSchedule(**ownership.scope(target))
             if schedule is not None and interval != schedule.interval_minutes:
                 schedule.interval_minutes = interval
                 schedule.next_run_at = timezone.now() + timedelta(minutes=interval) if interval else None
                 schedule.save()
                 record_activity(request.user, "Drift check schedule changed", target.name, detail=target.profile, administrator_only=True)
+            if schedule is not None and (automatic != schedule.auto_apply or (automatic and form.cleaned_data["resume_auto_apply"])):
+                schedule.auto_apply = automatic
+                if automatic and form.cleaned_data["resume_auto_apply"]:
+                    schedule.auto_issue = ""
+                    schedule.auto_claim = None
+                    schedule.auto_started_at = None
+                schedule.auto_pending_at = None
+                if automatic:
+                    schedule.change_pending_at = timezone.now()
+                schedule.save()
+                record_activity(request.user, "FortiGate automation settings changed", target.name, detail=target.profile, administrator_only=True)
             messages.success(request, "Preview schedule saved.")
             return redirect("fortigate_preview_schedule", pk=pk)
 
@@ -514,6 +532,7 @@ def apply_large_removal(target_id, approval, operator):
         )
     remote_removal.verify_removals(target, before, profile_request(target, include_key_names=True), review.entries)
     record_removals(target, review.entries, operator)
+    removal_alerts.observe(target, "", 0, timezone.now())
     return len(review.entries)
 
 
@@ -666,11 +685,17 @@ def sync_preview(request, pk):
             error = "Choose a deployment policy for this profile."
         else:
             try:
+                observed_at = timezone.now()
                 inventory = profile_request(target, include_key_names=True)
                 policy_preview, remote_batches, removal_review = build_sync_preview(
                     target, policies, selected_policy, rows, inventory, request.user,
                 )
+                removal_alerts.observe(
+                    target, removal_alerts.fingerprint(removal_review),
+                    len(removal_review.entries) if removal_review.held else 0, observed_at,
+                )
                 if removal_review.held:
+                    removal_guard.remember_hold(target, [entry["placement"] for entry in removal_review.entries])
                     large_removal_approval = removal_guard.approval(target, removal_review, inventory, request.user)
                 totals = Counter(change.action for change in policy_preview)
                 actions = ["Add", "Update", "No change", "Blocked"]

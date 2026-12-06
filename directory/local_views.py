@@ -29,11 +29,13 @@ from .policy import evaluate_local
 @require_safe
 def local_users(request):
     require_operator(request)
-    filters = LocalUsersFilter(request.GET, can_view_psk=request.user.is_superuser)
+    access = request.key_access
+    show_keys = request.user.is_superuser or bool(access and access.local)
+    filters = LocalUsersFilter(request.GET, can_view_psk=show_keys)
     context = filters.table_context()
     values = filters.cleaned_data
     identities = LocalIdentity.objects.prefetch_related("groups")
-    if request.user.is_superuser:
+    if show_keys:
         identities = identities.annotate(
             has_psk=Exists(LocalPsk.objects.filter(identity_id=OuterRef("pk"))),
         )
@@ -54,7 +56,8 @@ def local_users(request):
         else:
             identities = identities.filter(has_psk=True, enabled=key_state == "available")
     return render(request, "directory/local_users.html", {
-        **context, "identities": list(identities),
+        **context, "identities": list(identities), "show_keys": show_keys,
+        "can_reveal_key": request.user.is_superuser or bool(access and access.reveal_local),
     })
 
 

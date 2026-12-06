@@ -2,10 +2,11 @@ from dataclasses import dataclass
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db.models import F, Window
 from django.db.models.fields.json import KeyTransform
 from django.db.models.functions import RowNumber
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
@@ -110,9 +111,12 @@ def fortigate_status():
             "saved_url": saved_url, "history_url": history_url, "counts": counts,
         })
 
+        subject = f"{target.name} · {target.profile}"
+        if schedule and (schedule.auto_issue or schedule.auto_interrupted):
+            detail = schedule.auto_issue or "The last attempt was interrupted. Check live inventory before resuming."
+            review.append(ReviewItem("FortiGate automation paused", subject, detail, history_url, "Open automation settings", "failed"))
         if not run:
             continue
-        subject = f"{target.name} · {target.profile}"
         if run.status == FortiGatePreviewRun.Status.FAILED:
             review.append(ReviewItem("FortiGate preview failed", subject, run.error, history_url, "Run history", "failed"))
         elif run.status == FortiGatePreviewRun.Status.SUCCEEDED:
@@ -136,6 +140,12 @@ def fortigate_status():
 @require_safe
 def dashboard(request):
     require_operator(request)
+    if request.key_access is not None:
+        if request.key_access.local:
+            return redirect("local_users")
+        if request.key_access.remote:
+            return redirect("remote_users")
+        raise PermissionDenied
     sources, review = directory_status()
     profiles = []
     if request.user.is_superuser:

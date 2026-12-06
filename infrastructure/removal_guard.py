@@ -3,9 +3,10 @@ import json
 from dataclasses import dataclass
 
 from django.core import signing
+from django.db import transaction
 
 from . import ownership, remote_removal
-from .models import FortiGateKeyPlacement, FortiGateRemovalThreshold
+from .models import FortiGate, FortiGateKeyPlacement, FortiGatePreviewSchedule, FortiGateRemovalThreshold
 from .provisioning import profile_groups
 
 
@@ -28,6 +29,20 @@ class Review:
 
 def thresholds(target):
     return FortiGateRemovalThreshold.objects.filter(**ownership.scope(target)).first() or FortiGateRemovalThreshold()
+
+
+@transaction.atomic
+def remember_hold(target, placement_ids):
+    profile_scope = ownership.scope(target)
+    if not FortiGate.objects.select_for_update().filter(
+        pk=target.pk, origin=target.origin, vdom=target.vdom, profile=target.profile,
+    ).exists():
+        return
+    schedule, _ = FortiGatePreviewSchedule.objects.select_for_update().get_or_create(**profile_scope)
+    held = set(schedule.auto_held_placements)
+    if not set(placement_ids).issubset(held):
+        schedule.auto_held_placements = sorted(held.union(placement_ids))
+        schedule.save(update_fields=["auto_held_placements"])
 
 
 def review(target, policies, eligibility, inventory, operator):
