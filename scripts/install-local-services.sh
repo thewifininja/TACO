@@ -3,6 +3,11 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 root=$(pwd -P)
 
+if [[ "$root" == *$'\n'* || "$root" == *$'\r'* ]]; then
+    echo 'Choose a checkout path without line breaks.' >&2
+    exit 1
+fi
+
 if [[ ${TACO_RUNTIME:-} == container || -e /.dockerenv || -e /run/.containerenv ]]; then
     echo 'Use Docker to manage the container services.' >&2
     exit 1
@@ -13,9 +18,9 @@ test -x .venv/bin/python
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p -- "$unit_dir"
 # Escape characters interpreted by the systemd unit parser.
-escaped=${root//\\/\\\\}
-escaped=${escaped//\"/\\\"}
-escaped=${escaped//%/%%}
+working_directory=${root//%/%%}
+command_path=${working_directory//\\/\\\\}
+command_path=${command_path//\"/\\\"}
 
 for role in web worker; do
     unit="$unit_dir/taco-local-$role.service"
@@ -26,8 +31,8 @@ for role in web worker; do
 Description=TACO local $role
 
 [Service]
-WorkingDirectory="$escaped"
-ExecStart="$escaped/scripts/run-local.sh" $role
+WorkingDirectory=$working_directory
+ExecStart="$command_path/scripts/run-local.sh" $role
 Restart=on-failure
 TimeoutStopSec=40min
 
