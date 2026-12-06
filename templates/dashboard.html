@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% load static tz %}
+{% block title %}Dashboard · TACO{% endblock %}
+{% block content %}
+<div class="dashboard">
+  <header class="page-heading"><h1>Dashboard</h1></header>
+
+  <section class="card" aria-labelledby="dashboard-review">
+    <div class="section-heading">
+      <h2 id="dashboard-review">Needs review</h2>
+      {% if review %}<span class="muted">{{ review|length }} item{{ review|length|pluralize }}</span>{% endif %}
+    </div>
+    {% if review %}
+    <ul class="dashboard-list">
+      {% for item in review %}
+      <li class="dashboard-row">
+        <div>
+          <div class="dashboard-row-title"><span class="status {{ item.status }}">{{ item.title }}</span><strong>{{ item.subject }}</strong></div>
+          {% if item.detail %}<p class="muted">{{ item.detail }}</p>{% endif %}
+        </div>
+        <a class="button secondary row-action" href="{{ item.url }}" aria-label="{{ item.link }} for {{ item.subject }}">{{ item.link }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="dashboard-empty muted">No items need review.</p>
+    {% endif %}
+  </section>
+
+  <div class="dashboard-grid{% if user.is_superuser %} dashboard-grid-split{% endif %}">
+    <section class="card" aria-labelledby="dashboard-directory">
+      <header class="section-heading">
+        <h2 id="dashboard-directory">Directory syncs</h2>
+        <a class="button secondary row-action" href="{% url 'directory' %}">Remote User Sources</a>
+      </header>
+      {% if sources %}
+      <ul class="dashboard-list">
+        {% for source in sources %}
+        <li class="dashboard-source">
+          <div class="dashboard-row-title">
+            <strong>{{ source.name }}</strong>
+            {% if not source.enabled %}<span class="status neutral">Paused</span>
+            {% elif source.latest %}<span class="status {{ source.latest.status }}">{{ source.latest.get_status_display }}</span>
+            {% else %}<span class="status neutral">No runs yet</span>{% endif %}
+          </div>
+          <p class="muted">{{ source.provider }}</p>
+          <dl class="dashboard-facts">
+            {% if source.latest and source.latest.pk != source.last_success.pk %}
+            <div>
+              <dt>Latest sync</dt>
+              <dd>{% with at=source.latest.finished_at|default:source.latest.requested_at %}
+                <time data-local-time datetime="{{ at|utc|date:'c' }}">{{ at|utc|date:"M j, Y · H:i T" }}</time>
+              {% endwith %}</dd>
+            </div>
+            {% endif %}
+            <div>
+              <dt>Last successful sync</dt>
+              <dd>{% if source.last_success.finished_at %}
+                <time data-local-time datetime="{{ source.last_success.finished_at|utc|date:'c' }}">{{ source.last_success.finished_at|utc|date:"M j, Y · H:i T" }}</time>
+              {% else %}—{% endif %}</dd>
+            </div>
+            <div>
+              <dt>Next scheduled sync</dt>
+              <dd>{% if source.next_sync %}
+                <time data-local-time datetime="{{ source.next_sync|utc|date:'c' }}">{{ source.next_sync|utc|date:"M j, Y · H:i T" }}</time>
+              {% elif not source.enabled %}Paused{% else %}Off{% endif %}</dd>
+            </div>
+          </dl>
+          <a class="button secondary row-action" href="{{ source.url }}" aria-label="Sync details for {{ source.name }}">Sync details</a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="dashboard-empty muted">No remote sources are configured.</p>
+      {% endif %}
+    </section>
+
+    {% if user.is_superuser %}
+    <section class="card" aria-labelledby="dashboard-fortigate">
+      <header class="section-heading">
+        <h2 id="dashboard-fortigate">FortiGate previews</h2>
+        <a class="button secondary row-action" href="{% url 'infrastructure' %}">Infrastructure</a>
+      </header>
+      {% if profiles %}
+      <ul class="dashboard-list">
+        {% for profile in profiles %}
+        <li class="dashboard-source">
+          <div class="dashboard-row-title">
+            <strong>{{ profile.target.name }}</strong>
+            {% if profile.latest %}<span class="status {{ profile.latest.status }}">{{ profile.latest.get_status_display }}</span>
+            {% else %}<span class="status neutral">No runs yet</span>{% endif %}
+          </div>
+          <p class="muted">{{ profile.target.profile }} · VDOM {{ profile.target.vdom }}</p>
+          <dl class="dashboard-facts">
+            <div>
+              <dt>Latest preview</dt>
+              <dd>{% if profile.latest %}
+                {% with at=profile.latest.finished_at|default:profile.latest.started_at %}
+                <time data-local-time datetime="{{ at|utc|date:'c' }}">{{ at|utc|date:"M j, Y · H:i T" }}</time>
+                {% endwith %}
+              {% else %}—{% endif %}</dd>
+            </div>
+            <div>
+              <dt>Next drift check</dt>
+              <dd>{% if profile.schedule.next_run_at %}
+                <time data-local-time datetime="{{ profile.schedule.next_run_at|utc|date:'c' }}">{{ profile.schedule.next_run_at|utc|date:"M j, Y · H:i T" }}</time>
+              {% else %}Off{% endif %}</dd>
+            </div>
+          </dl>
+          {% if profile.schedule.change_pending_at %}<p class="muted">Input changes are waiting for a preview.</p>{% endif %}
+          {% if profile.latest and profile.saved.pk == profile.latest.pk %}
+            {% if profile.counts %}
+            <p class="muted">{% for action, count in profile.counts.items %}{{ action }} {{ count }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+            {% else %}<p class="muted">No entries evaluated.</p>{% endif %}
+          {% endif %}
+          <div class="actions">
+            {% if profile.saved_url %}
+            <a class="button secondary row-action" href="{{ profile.saved_url }}">{% if profile.saved.pk == profile.latest.pk %}View saved preview{% else %}Last successful preview{% endif %}</a>
+            {% endif %}
+            <a class="button secondary row-action" href="{{ profile.history_url }}">Run history</a>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="dashboard-empty muted">No FortiGate profiles are selected.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+</div>
+<script src="{% static 'local-time.js' %}" defer></script>
+{% endblock %}

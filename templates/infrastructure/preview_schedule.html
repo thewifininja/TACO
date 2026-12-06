@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% load static tz %}
+{% block title %}Scheduled FortiGate previews · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Scheduled previews</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p></div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fortigate_profile' target.pk %}">MPSK profile</a>
+    <a class="button secondary" href="{% url 'fortigate_sync_preview' target.pk %}">Open live preview</a>
+  </div>
+</header>
+<form method="post" class="card editor stack">
+  {% csrf_token %}
+  {{ form.profile_scope }}{{ form.profile_scope.errors }}{{ form.non_field_errors }}
+  <p>Input changes can trigger a preview even when periodic drift checks are off.</p>
+  <div>{{ form.interval_minutes.label_tag }}{{ form.interval_minutes }}{{ form.interval_minutes.errors }}</div>
+  <div><label class="check">{{ form.auto_apply }} {{ form.auto_apply.label }}</label>{{ form.auto_apply.errors }}</div>
+  <p class="muted">Automation uses current directory mappings and profile policies. Held removals and unconfirmed ownership require review.</p>
+  {% if schedule.auto_issue or schedule.auto_interrupted %}
+  <p class="notice">Automation paused. {{ schedule.auto_issue|default:"The last attempt was interrupted. Check live inventory before resuming." }}</p>
+  <div><label class="check">{{ form.resume_auto_apply }} {{ form.resume_auto_apply.label }}</label></div>
+  {% elif schedule.auto_claim %}
+  <p class="muted">An automatic apply is in progress.</p>
+  {% endif %}
+  {% if schedule.auto_held_placements %}
+  <p class="notice">{{ schedule.auto_held_placements|length }} proposed removal{{ schedule.auto_held_placements|length|pluralize }} held for manual review.</p>
+  {% endif %}
+  {% if schedule.next_run_at %}
+    <p class="muted">Next run <time data-local-time datetime="{{ schedule.next_run_at|date:'c' }}">{{ schedule.next_run_at|utc|date:"M j, Y · H:i T" }}</time></p>
+  {% else %}
+    <p class="muted">Periodic drift checks are off.</p>
+  {% endif %}
+  {% if schedule.change_pending_at %}<p class="muted">An input change is waiting for a preview.</p>{% endif %}
+  <div><button class="button primary" type="submit">Save schedule</button></div>
+</form>
+<section class="card table-card operator-list-card" aria-labelledby="preview-history">
+  <div class="section-heading"><h2 id="preview-history">Run history</h2></div>
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Scheduled preview history">
+    <table>
+      <thead><tr><th scope="col">Started</th><th scope="col">Trigger</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
+      <tbody>
+        {% for run in runs %}
+        <tr>
+          <td class="timestamp"><time data-local-time datetime="{{ run.started_at|date:'c' }}">{{ run.started_at|utc|date:"M j, Y · H:i T" }}</time></td>
+          <td>{{ run.get_trigger_display }}</td>
+          <td><span class="status {{ run.status }}">{{ run.get_status_display }}</span></td>
+          <td>
+            {% if run.status == 'succeeded' %}
+              <a class="button secondary row-action" href="{% url 'fortigate_preview_run' target.pk run.pk %}">View saved preview</a>
+            {% elif run.error %}{{ run.error }}{% else %}—{% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="muted">No background previews have run yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<script src="{% static 'local-time.js' %}" defer></script>
+{% endblock %}

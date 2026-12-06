@@ -1,0 +1,62 @@
+name: Docker Desktop extension
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - codex/fortigate-key-ownership
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-extension-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Test the extension with the current TACO build
+        run: |
+          docker build -t taco:desktop-ci .
+          docker build -f docker/desktop/Dockerfile --build-arg TACO_APP_IMAGE=taco:desktop-ci \
+            -t taco-desktop-extension:ci .
+          sh docker/desktop/verify.sh taco-desktop-extension:ci
+      - name: Publish the tested build and the installable extension
+        if: github.event_name != 'pull_request'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z "$DOCKERHUB_TOKEN" ]]; then
+            echo '::notice::Configure DOCKERHUB_TOKEN and rerun to publish the Docker Desktop extension.'
+            exit 0
+          fi
+
+          app_image="ghcr.io/${GITHUB_REPOSITORY,,}:desktop-$GITHUB_SHA"
+          extension="docker.io/thewifininja/taco-desktop"
+          extension_version="0.1.$GITHUB_RUN_NUMBER"
+          icon_url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docker/desktop/icon.svg"
+
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username thewifininja --password-stdin
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag taco:desktop-ci "$app_image"
+          docker push "$app_image"
+
+          docker buildx create --driver docker-container --use
+          docker buildx build --platform linux/amd64,linux/arm64 --push --provenance=false \
+            -f docker/desktop/Dockerfile \
+            --build-arg "TACO_APP_IMAGE=$app_image" \
+            --build-arg "TACO_ICON_URL=$icon_url" \
+            -t "$extension:$extension_version" -t "$extension:latest" .
+          printf '[Install TACO %s in Docker Desktop](https://open.docker.com/extensions/marketplace?extensionId=thewifininja/taco-desktop&tag=%s)\n\n' \
+            "$extension_version" "$extension_version" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Published `%s:%s` with app image `%s`.\n' "$extension" "$extension_version" "$app_image" >> "$GITHUB_STEP_SUMMARY"

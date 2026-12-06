@@ -40,7 +40,7 @@ class SyncPreviewTests(TestCase):
         staff_policy = self.policy("Staff access", priority=10, vlan=911, local_group=staff)
         students_policy = self.policy("Student access", priority=20, vlan=912, local_group=students)
 
-        response = self.client.get(self.url)
+        response = self.client.get(self.url, {"view": "users"})
         rows = list(response.context["page"])
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].winner, staff_policy)
@@ -50,7 +50,7 @@ class SyncPreviewTests(TestCase):
 
         students_policy.priority = 10
         students_policy.save(update_fields=["priority"])
-        response = self.client.get(self.url)
+        response = self.client.get(self.url, {"view": "users"})
         row, = response.context["page"]
         self.assertIsNone(row.winner)
         self.assertEqual(row.status, "Priority conflict")
@@ -71,7 +71,7 @@ class SyncPreviewTests(TestCase):
                 run, _ = queue_sync(self.admin, connection.source)
                 SyncRun.objects.filter(pk=run.pk).update(status=SyncRun.Status.FAILED)
 
-        response = self.client.get(self.url)
+        response = self.client.get(self.url, {"view": "users"})
         rows = list(response.context["page"])
         self.assertEqual([row.person.source for row in rows], ["Source 1", "Source 2"])
         self.assertEqual([len(row.matches) for row in rows], [2, 2])
@@ -99,7 +99,7 @@ class SyncPreviewTests(TestCase):
             lab,
         ]}]}
         with patch("infrastructure.views.profile_request", return_value=inventory) as discover:
-            self.assertContains(self.client.get(self.url), "Check FortiGate")
+            self.assertContains(self.client.get(self.url, {"view": "users"}), "Check FortiGate")
             discover.assert_not_called()
             response = self.client.post(self.url, {"identity": identity.pk})
             discover.assert_called_once_with(self.target, include_key_names=True)
@@ -185,7 +185,7 @@ class SyncPreviewTests(TestCase):
                 self.assertContains(fresh, "2 concurrent clients max · Key override")
                 discover.side_effect = [empty, expected, expected]
                 applied = self.client.post(self.url, {"approval": fresh.context["approval"]})
-                self.assertRedirects(applied, self.url)
+                self.assertRedirects(applied, f"{self.url}?view=users")
                 create.assert_called_once()
                 self.assertEqual(create.call_args.args[-1], "changed-passphrase")
                 self.assertEqual(create.call_args.args[-2].max_key_clients, 2)
@@ -228,7 +228,7 @@ class SyncPreviewTests(TestCase):
             "key_client_limits": {entry: {"mode": "default", "maximum": 256} for entry in entries},
         }]}]}
         with patch("infrastructure.views.profile_request", return_value=inventory) as discover:
-            response = self.client.post(self.url, {"local_policy": policy.pk})
+            response = self.client.get(self.url, {"policy": policy.pk})
         discover.assert_called_once_with(self.target, include_key_names=True)
         plan = {change.person.identifier: change for change in response.context["policy_preview"]}
         self.assertEqual(plan["add-existing"].group, "Existing")
@@ -249,6 +249,41 @@ class SyncPreviewTests(TestCase):
             response = self.client.post(self.url, {"local_policy": policy.pk})
         self.assertContains(response, "did not return complete key names")
         self.assertIsNone(response.context["policy_preview"])
+
+    def test_profile_preview_resolves_overlap_and_shares_capacity_across_policies(self):
+        from unittest.mock import patch
+
+        groups = [LocalGroup.objects.create(name=label) for label in ("Staff", "Guests")]
+        policies = [
+            self.policy(group.name, priority=index + 1, vlan=210 + index, local_group=group)
+            for index, group in enumerate(groups)
+        ]
+        for policy in policies:
+            policy.max_profile_keys = 3
+            policy.allow_create = True
+            policy.prefix = "Campus"
+            policy.save()
+        for name, memberships in (("Overlap", groups), ("Staff only", groups[:1]),
+                                  ("First guest", groups[1:]), ("Second guest", groups[1:])):
+            user = LocalIdentity.objects.create(username=name.lower().replace(" ", "-"), display_name=name)
+            user.groups.add(*memberships)
+            LocalPsk.objects.create(identity=user, ciphertext=b"dummy", key_fingerprint="fixture")
+
+        inventory = {"profiles": [{"name": "Campus", "groups": []}]}
+        with patch("infrastructure.views.profile_request", return_value=inventory) as discover:
+            response = self.client.get(self.url)
+        discover.assert_called_once_with(self.target, include_key_names=True)
+        self.assertContains(response, "Proposed changes")
+        self.assertContains(response, "All deployment policies")
+        changes = response.context["policy_preview"]
+        self.assertEqual(len(changes), 4)
+        self.assertEqual(
+            [(change.person.name, change.action, change.group, change.policy) for change in changes],
+            [("First guest", "Add", "Campus-002", policies[1]),
+             ("Overlap", "Add", "Campus-001", policies[0]),
+             ("Second guest", "Blocked", "", policies[1]),
+             ("Staff only", "Add", "Campus-001", policies[0])],
+        )
 
     def test_whole_remote_policy_plans_only_applied_members_with_keys(self):
         from unittest.mock import patch
@@ -321,14 +356,14 @@ class SyncPreviewTests(TestCase):
             ):
                 remote_psk.issue_missing(DirectoryConnection.objects.filter(pk=connection.pk), self.admin)
                 access.return_value.__enter__.return_value = ("fixture", None)
-                preview = self.client.post(self.url, {"policy": policy.pk})
+                preview = self.client.get(self.url)
                 self.assertContains(preview, "Apply remote additions")
-                stale = preview.context["remote_approval"]
+                stale = preview.context["remote_batches"][0]["approval"]
                 remote_psk.save_constraints(connection.pk, "alex", self.admin, mode="specified", maximum=2, expected_revision=0)
                 rejected = self.client.post(self.url, {"remote_approval": stale})
                 self.assertContains(rejected, "proposal changed")
                 create.assert_not_called()
-                preview = self.client.post(self.url, {"policy": policy.pk})
+                preview = self.client.get(self.url)
                 self.assertContains(preview, "2 concurrent clients max")
                 self.assertContains(preview, "Key override")
                 entries = [change.entry for change in preview.context["policy_preview"]]
@@ -340,11 +375,277 @@ class SyncPreviewTests(TestCase):
                         for change in preview.context["policy_preview"]
                     },
                 }]}]}
-                discover.side_effect = [empty, live, live]
-                approval = {"remote_approval": preview.context["remote_approval"]}
-                self.assertRedirects(self.client.post(self.url, approval), f"{self.url}?policy={policy.pk}")
+                discover.side_effect = [empty, live, live, live]
+                approval = {"remote_approval": preview.context["remote_batches"][0]["approval"]}
+                self.assertRedirects(self.client.post(self.url, approval), self.url)
                 create.assert_called_once()
                 self.assertCountEqual([key[0] for key in create.call_args.args[-1]], entries)
                 self.assertCountEqual([key[2:] for key in create.call_args.args[-1]], [("specified", 2), ("default", None)])
                 self.assertContains(self.client.post(self.url, approval), "already applied")
                 create.assert_called_once()
+
+    def test_adopt_existing_key_and_approve_only_its_limit_change(self):
+        from unittest.mock import patch
+
+        from .models import FortiGateKeyPlacement
+
+        staff = LocalGroup.objects.create(name="Lab")
+        person = LocalIdentity.objects.create(username="pilot", display_name="Pilot")
+        person.groups.add(staff)
+        key = LocalPsk.objects.create(identity=person, ciphertext=b"ciphertext", key_fingerprint="fixture")
+        policy = self.policy("Lab", priority=1, vlan=210, local_group=staff)
+        entry = key_entry_name(self.target.pk, person.pk, person.username)
+        before = {"profiles": [{"name": "Campus", "groups": [{
+            "name": "Lab", "vlan": 210, "key_names": [entry, "neighbor"], "key_count": 2,
+            "key_client_limits": {name: {"mode": "default", "maximum": 256} for name in (entry, "neighbor")},
+        }]}]}
+        after = {"profiles": [{"name": "Campus", "groups": [{
+            "name": "Lab", "vlan": 210, "key_names": [entry, "neighbor"], "key_count": 2,
+            "key_client_limits": {
+                entry: {"mode": "specified", "maximum": 2},
+                "neighbor": {"mode": "default", "maximum": 256},
+            },
+        }]}]}
+        with (
+            patch("infrastructure.views.profile_request", return_value=before) as discover,
+            patch("infrastructure.views.fortigate_access") as access,
+            patch("infrastructure.views.update_key_client_limit") as update,
+        ):
+            access.return_value.__enter__.return_value = ("fixture", None)
+            proposal = self.client.post(self.url, {"policy": policy.pk})
+            self.assertContains(proposal, "Confirm ownership")
+            signed = proposal.context["policy_preview"][0].management_approval
+            self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), self.url)
+            self.assertEqual(FortiGateKeyPlacement.objects.get().local_key, key)
+            update.assert_not_called()
+            key.client_limit_mode = "specified"
+            key.max_key_clients = 2
+            key.save(update_fields=["client_limit_mode", "max_key_clients"])
+            proposal = self.client.post(self.url, {"policy": policy.pk})
+            self.assertContains(proposal, "Apply client limit")
+            signed = proposal.context["policy_preview"][0].management_approval
+            discover.side_effect = [before, after, after, after]
+            self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), self.url)
+            self.assertEqual(update.call_args.args[-4:], ("Lab", entry, "specified", 2))
+            self.assertContains(self.client.post(self.url, {"management_approval": signed}), "proposal changed")
+            update.assert_called_once()
+
+    def test_remote_removal_requires_current_applied_mapping_and_verifies_neighbors(self):
+        from unittest.mock import patch
+
+        from credentials.models import RemotePsk
+        from directory.models import RemoteGroupApply, RemoteGroupRule
+
+        from .models import FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateRemovalThreshold
+
+        connection = DirectoryConnection.objects.create(name="Workspace")
+        queue_sync(self.admin, connection.source)
+        self.assertTrue(process_one(MockWorkspace(), source=connection.source))
+        snapshot = latest_success(connection.source)
+        group = RemoteUserGroup.objects.create(name="Remote Wi-Fi", connection=connection)
+        rule = RemoteGroupRule.objects.create(group=group, source_group_id="wifi")
+        key = RemotePsk.objects.create(connection=connection, external_id="alex", key_fingerprint="fixture")
+        policy = self.policy("Remote policy", priority=10, vlan=210, remote_group=group)
+        FortiGateRemovalThreshold.objects.create(
+            target=self.target, origin=self.target.origin, vdom=self.target.vdom,
+            profile=self.target.profile, max_percent=100,
+        )
+        placement = FortiGateKeyPlacement.objects.create(
+            target=self.target, policy=policy, origin=self.target.origin, profile=self.target.profile,
+            vdom=self.target.vdom, vlan=210, group="Remote", entry="old-key", remote_key=key, recorded_by=self.admin,
+        )
+        entry = {"name": "Remote", "vlan": 210, "key_count": 2, "key_names": ["old-key", "neighbor"],
+                 "key_client_limits": {name: {"mode": "default", "maximum": 256} for name in ("old-key", "neighbor")}}
+        before = {"profiles": [{"name": "Campus", "groups": [entry]}]}
+        after = {"profiles": [{"name": "Campus", "groups": [{
+            **entry, "key_count": 1, "key_names": ["neighbor"],
+            "key_client_limits": {"neighbor": entry["key_client_limits"]["neighbor"]},
+        }]}]}
+        with (
+            patch("infrastructure.views.profile_request", return_value=before) as discover,
+            patch("infrastructure.views.fortigate_access") as access,
+            patch("infrastructure.views.remove_key_from_group") as remove,
+        ):
+            access.return_value.__enter__.return_value = ("fixture", None)
+            response = self.client.post(self.url, {"policy": policy.pk})
+            self.assertNotContains(response, "Remove key")
+            RemoteGroupApply.objects.create(group=group, snapshot=snapshot, rule_revision=rule.revision,
+                                            operator=self.admin, added=0, removed=1, kept=0)
+            response = self.client.post(self.url, {"policy": policy.pk})
+            self.assertContains(response, "Remove key")
+            approval = response.context["policy_preview"][0].management_approval
+
+            run, _ = queue_sync(self.admin, connection.source)
+            SyncRun.objects.filter(pk=run.pk).update(status=SyncRun.Status.FAILED)
+            self.assertNotContains(self.client.post(self.url, {"policy": policy.pk}), "Remove key")
+            self.assertContains(self.client.post(self.url, {"management_approval": approval}), "proposal changed")
+            remove.assert_not_called()
+
+            queue_sync(self.admin, connection.source)
+            self.assertTrue(process_one(MockWorkspace(), source=connection.source))
+            fresh = latest_success(connection.source)
+            RemoteGroupApply.objects.create(group=group, snapshot=fresh, rule_revision=rule.revision,
+                                            operator=self.admin, added=0, removed=0, kept=0)
+            response = self.client.post(self.url, {"policy": policy.pk})
+            approval = response.context["policy_preview"][0].management_approval
+            discover.side_effect = [before, after, after, after]
+            self.assertRedirects(self.client.post(self.url, {"management_approval": approval}), self.url)
+            remove.assert_called_once()
+            self.assertEqual(remove.call_args.args[-2:], ("Remote", "old-key"))
+            self.assertFalse(FortiGateKeyPlacement.objects.filter(pk=placement.pk).exists())
+            self.assertEqual(FortiGateKeyRemoval.objects.get().remote_key, key)
+            self.assertNotContains(self.client.post(self.url, {"policy": policy.pk}), "Remove key")
+
+    def test_managed_key_replacement_requires_current_revision_and_marker_readback(self):
+        from unittest.mock import patch
+
+        from .models import FortiGateKeyPlacement, FortiGateKeyReplacement
+
+        group = LocalGroup.objects.create(name="Lab rotation")
+        identity = LocalIdentity.objects.create(username="rotation", display_name="Rotation")
+        group.identities.add(identity)
+        key = LocalPsk.objects.create(identity=identity, ciphertext=b"fixture", key_fingerprint="fixture", revision=2)
+        policy = self.policy("Lab rotation", priority=10, vlan=210, local_group=group)
+        entry = key_entry_name(self.target.pk, identity.pk, identity.username)
+        placement = FortiGateKeyPlacement.objects.create(
+            target=self.target, policy=policy, origin=self.target.origin, vdom=self.target.vdom,
+            profile=self.target.profile, group="Lab", entry=entry, vlan=210,
+            local_key=key, recorded_by=self.admin, deployed_revision=1,
+        )
+        live_group = {
+            "name": "Lab", "vlan": 210, "key_names": [entry, "neighbor"], "key_count": 2,
+            "key_client_limits": {name: {"mode": "default", "maximum": 256} for name in (entry, "neighbor")},
+        }
+        before = {"profiles": [{"name": "Campus", "groups": [live_group]}]}
+        after = {"profiles": [{"name": "Campus", "groups": [{**live_group, "key_revisions": {entry: 3}}]}]}
+        with (
+            patch("infrastructure.views.profile_request", return_value=before) as discover,
+            patch("infrastructure.views.fortigate_access") as access,
+            patch("infrastructure.views.psk.reveal", return_value="fixture-psk"),
+            patch("infrastructure.views.replace_key_passphrase") as write,
+        ):
+            access.return_value.__enter__.return_value = ("token", None)
+            preview = self.client.post(self.url, {"policy": policy.pk})
+            self.assertContains(preview, "Replace key")
+            old = preview.context["policy_preview"][0].management_approval
+            key.revision = 3
+            key.save(update_fields=["revision"])
+            self.assertContains(self.client.post(self.url, {"management_approval": old}), "proposal changed")
+            write.assert_not_called()
+
+            preview = self.client.post(self.url, {"policy": policy.pk})
+            approval = preview.context["policy_preview"][0].management_approval
+            discover.side_effect = [before, after, after, after]
+            self.assertRedirects(self.client.post(self.url, {"management_approval": approval}), self.url)
+            write.assert_called_once()
+            self.assertEqual(write.call_args.args[-3:], (entry, "fixture-psk", 3))
+            placement.refresh_from_db()
+            self.assertEqual(placement.deployed_revision, 3)
+            self.assertEqual(FortiGateKeyReplacement.objects.get().revision, 3)
+            self.assertNotContains(self.client.post(self.url, {"policy": policy.pk}), "Replace key")
+
+    def test_large_removal_requires_exact_batch_approval(self):
+        from unittest.mock import patch
+
+        from accounts.models import SmtpSettings
+        from credentials.models import RemotePsk
+        from directory.models import RemoteGroupApply, RemoteGroupRule
+
+        from .models import FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateRemovalAlert, FortiGateRemovalThreshold
+
+        SmtpSettings.objects.create(
+            pk=1, enabled=True, host="smtp.example.test", sender="taco@example.test",
+            recipients=["admin@example.test"], base_url="https://taco.example.test",
+        )
+
+        connection = DirectoryConnection.objects.create(name="Workspace")
+        queue_sync(self.admin, connection.source)
+        self.assertTrue(process_one(MockWorkspace(), source=connection.source))
+        group = RemoteUserGroup.objects.create(name="Remote Wi-Fi", connection=connection)
+        rule = RemoteGroupRule.objects.create(group=group, source_group_id="wifi")
+        RemoteGroupApply.objects.create(
+            group=group, snapshot=latest_success(connection.source), rule_revision=rule.revision,
+            operator=self.admin, added=0, removed=2, kept=0,
+        )
+        policy = self.policy("Remote policy", priority=10, vlan=210, remote_group=group)
+        scope = dict(target=self.target, origin=self.target.origin, vdom=self.target.vdom, profile=self.target.profile)
+        threshold = FortiGateRemovalThreshold.objects.create(**scope, max_removals=2, max_percent=100)
+        names = ["old-a", "old-b", "neighbor"]
+        for user, entry in zip(("alex", "casey"), names):
+            key = RemotePsk.objects.create(connection=connection, external_id=user, key_fingerprint="fixture")
+            FortiGateKeyPlacement.objects.create(
+                **scope, policy=policy, vlan=210, group="Remote", entry=entry, remote_key=key, recorded_by=self.admin,
+            )
+        before_group = {"name": "Remote", "vlan": 210, "key_count": 3, "key_names": names}
+        before = {"profiles": [{"name": "Campus", "groups": [before_group]}]}
+        after = {"profiles": [{"name": "Campus", "groups": [{**before_group, "key_count": 1, "key_names": ["neighbor"]}]}]}
+        with (
+            patch("infrastructure.views.profile_request", return_value=before) as discover,
+            patch("infrastructure.views.fortigate_access") as access,
+            patch("infrastructure.views.remove_keys_from_profile") as batch,
+            patch("infrastructure.views.remove_key_from_group") as individual,
+        ):
+            access.return_value.__enter__.return_value = ("token", None)
+            response = self.client.post(self.url, {"policy": policy.pk})
+            self.assertIsNone(response.context["large_removal_approval"])
+            ordinary = response.context["policy_preview"][0].management_approval
+            settings_url = reverse("fortigate_removal_threshold", args=[self.target.pk])
+            profile_url = reverse("fortigate_profile", args=[self.target.pk])
+            self.assertNotContains(response, settings_url)
+            self.assertContains(self.client.get(profile_url), settings_url)
+            settings = self.client.get(settings_url).context["form"]
+            self.assertRedirects(self.client.post(settings_url, {
+                "profile_scope": settings.initial["profile_scope"], "max_removals": 1, "max_percent": 100,
+            }), profile_url)
+            response = self.client.post(self.url, {"policy": policy.pk})
+            held = response.context["large_removal_approval"]
+            self.assertContains(response, "Large removal plan held")
+            self.assertEqual(FortiGateRemovalAlert.objects.get().removal_count, 2)
+            self.assertIsNotNone(FortiGateRemovalAlert.objects.get().next_attempt_at)
+            self.assertNotContains(response, "Remove key</button>")
+            self.assertContains(self.client.post(self.url, {"management_approval": ordinary}), "exceed a profile threshold")
+            individual.assert_not_called()
+
+            limits = {"profile_scope": settings.initial["profile_scope"], "max_removals": 0, "max_percent": 0}
+            self.assertRedirects(self.client.post(settings_url, {**limits, "unlimited": "on"}), profile_url)
+            unlimited = self.client.get(settings_url).context["form"].initial
+            self.assertTrue(unlimited["unlimited"])
+            self.assertEqual((unlimited["max_removals"], unlimited["max_percent"]), (0, 0))
+            response = self.client.get(self.url)
+            self.assertIsNone(response.context["large_removal_approval"])
+            self.assertIsNone(FortiGateRemovalAlert.objects.get().next_attempt_at)
+            self.assertTrue(all(change.management_approval for change in response.context["policy_preview"]))
+            self.assertContains(self.client.post(self.url, {"large_removal_approval": held}), "changed or expired")
+            batch.assert_not_called()
+            self.assertRedirects(self.client.post(settings_url, limits), profile_url)
+            self.assertTrue(self.client.get(self.url).context["large_removal_approval"])
+
+            threshold.refresh_from_db()
+            threshold.max_removals, threshold.max_percent = 2, 99
+            threshold.save()
+            response = self.client.post(self.url, {"large_removal_approval": held})
+            self.assertContains(response, "changed or expired")
+            batch.assert_not_called()
+
+            fresh = self.client.post(self.url, {"policy": policy.pk}).context["large_removal_approval"]
+            self.assertTrue(fresh)
+            run, _ = queue_sync(self.admin, connection.source)
+            SyncRun.objects.filter(pk=run.pk).update(status=SyncRun.Status.FAILED)
+            self.assertIsNone(self.client.post(self.url, {"policy": policy.pk}).context["large_removal_approval"])
+            self.assertContains(self.client.post(self.url, {"large_removal_approval": fresh}), "changed or expired")
+            batch.assert_not_called()
+
+            queue_sync(self.admin, connection.source)
+            self.assertTrue(process_one(MockWorkspace(), source=connection.source))
+            RemoteGroupApply.objects.create(
+                group=group, snapshot=latest_success(connection.source), rule_revision=rule.revision,
+                operator=self.admin, added=0, removed=0, kept=0,
+            )
+            fresh = self.client.post(self.url, {"policy": policy.pk}).context["large_removal_approval"]
+            discover.side_effect = [before, after, after, after]
+            self.assertRedirects(self.client.post(self.url, {"large_removal_approval": fresh}), self.url)
+            self.assertEqual(batch.call_args.args[-1], [("Remote", "old-a"), ("Remote", "old-b")])
+            self.assertEqual(FortiGateKeyRemoval.objects.count(), 2)
+            self.assertIsNone(FortiGateRemovalAlert.objects.get().next_attempt_at)
+            self.assertContains(self.client.post(self.url, {"large_removal_approval": fresh}), "changed or expired")
+            batch.assert_called_once()

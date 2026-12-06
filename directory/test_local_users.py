@@ -102,7 +102,8 @@ class LocalUserTests(TestCase):
         LocalGroup.objects.create(name="Guests")
         for connection in (staff, other):
             response = self.client.post(remote_new, {"name": "Guests", "connection": connection.pk})
-            self.assertRedirects(response, reverse("user_groups"))
+            group = RemoteUserGroup.objects.get(connection=connection)
+            self.assertRedirects(response, reverse("remote_group_edit", args=[group.pk]) + "#membership")
         response = self.client.post(remote_new, {"name": "guests", "connection": staff.pk})
         self.assertContains(response, "already exists for this source")
 
@@ -110,10 +111,14 @@ class LocalUserTests(TestCase):
         response = self.client.post(reverse("remote_group_edit", args=[group.pk]), {
             "name": "Staff", "connection": other.pk,
         })
-        self.assertRedirects(response, reverse("user_groups"))
+        edit_url = reverse("remote_group_edit", args=[group.pk])
+        self.assertRedirects(response, edit_url)
         group.refresh_from_db()
         self.assertEqual(group.connection, staff)
-        self.assertContains(self.client.get(reverse("user_groups")), "Mapping not configured")
+        listing = self.client.get(reverse("user_groups"))
+        self.assertContains(listing, "Mapping not configured")
+        self.assertContains(listing, f'href="{edit_url}"', count=1)
+        self.assertNotContains(listing, reverse("remote_group_membership", args=[group.pk]))
         self.assertNotContains(self.client.get(reverse("local_user_new")), "Staff")
 
     def test_filter_local_users_for_bulk_selection(self):

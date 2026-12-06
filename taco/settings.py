@@ -29,14 +29,16 @@ DIRECTORY_KEY_FILE = os.environ.get("TACO_DIRECTORY_KEY_FILE", BASE_DIR / "secre
 DEBUG = False
 ALLOWED_HOSTS = ["localhost", *os.environ.get("TACO_ALLOWED_HOSTS", "127.0.0.1").split(",")]
 CSRF_TRUSTED_ORIGINS = os.environ.get("TACO_TRUSTED_ORIGINS", "").split()
-HTTPS = os.environ.get("TACO_HTTPS") == "1"
+TLS_MODE = os.environ.get("TACO_TLS_MODE", "direct")
+if TLS_MODE not in {"direct", "proxy"}:
+    raise ImproperlyConfigured("Set TACO_TLS_MODE to direct or proxy.")
 BIND_IP = os.environ.get("TACO_BIND_IP", "127.0.0.1")
-if HTTPS:
+if TLS_MODE == "proxy":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-SECURE_SSL_REDIRECT = HTTPS
+SECURE_SSL_REDIRECT = True
 SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]
-SESSION_COOKIE_SECURE = HTTPS
-CSRF_COOKIE_SECURE = HTTPS
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
 SESSION_COOKIE_AGE = 8 * 60 * 60
 CSRF_FAILURE_VIEW = "taco.views.csrf_failure"
 
@@ -59,6 +61,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "accounts.access.KeyAccessMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 ROOT_URLCONF = "taco.urls"
@@ -97,7 +100,7 @@ AUTH_PASSWORD_VALIDATORS = [
     )
 ]
 LOGIN_URL = "login"
-LOGIN_REDIRECT_URL = "directory"
+LOGIN_REDIRECT_URL = "dashboard"
 LOGOUT_REDIRECT_URL = "login"
 USE_TZ = True
 STATIC_URL = "/static/"

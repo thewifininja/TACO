@@ -9,11 +9,13 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_safe
 
+from accounts.activity import record_activity
 from credentials import psk
 from credentials.forms import (
     GeneratePskForm, KeyConstraintsForm, ManualKeySettingsForm, ManualPskForm, PskGenerationSettingsForm,
 )
 from credentials.models import LocalPsk, PskEvent
+from infrastructure.preview_events import active_policies, queue_profiles
 from taco.views import require_operator
 
 from . import local_bulk
@@ -27,11 +29,13 @@ from .policy import evaluate_local
 @require_safe
 def local_users(request):
     require_operator(request)
-    filters = LocalUsersFilter(request.GET, can_view_psk=request.user.is_superuser)
+    access = request.key_access
+    show_keys = request.user.is_superuser or bool(access and access.local)
+    filters = LocalUsersFilter(request.GET, can_view_psk=show_keys)
     context = filters.table_context()
     values = filters.cleaned_data
     identities = LocalIdentity.objects.prefetch_related("groups")
-    if request.user.is_superuser:
+    if show_keys:
         identities = identities.annotate(
             has_psk=Exists(LocalPsk.objects.filter(identity_id=OuterRef("pk"))),
         )
@@ -52,7 +56,8 @@ def local_users(request):
         else:
             identities = identities.filter(has_psk=True, enabled=key_state == "available")
     return render(request, "directory/local_users.html", {
-        **context, "identities": list(identities),
+        **context, "identities": list(identities), "show_keys": show_keys,
+        "can_reveal_key": request.user.is_superuser or bool(access and access.reveal_local),
     })
 
 
@@ -243,14 +248,25 @@ def local_user_edit(request, pk=None, *, psk_only=False):
                 else:
                     value, action = manual_key_form.cleaned_data["key"], PskEvent.Action.MANUAL
                 psk.save(record.pk, request.user, value, action, expected_revision=0)
+                record_activity(request.user, "Local user created", record.display_name)
 
             try:
                 if save_form(form, request, "Local user and Wi-Fi PSK saved.", after_save=save_key):
                     return redirect(psk_editor_url(form.instance.pk))
             except psk.PskError as error:
                 form.add_error(None, str(error))
-    elif form.is_bound and save_form(form, request, "Local user saved."):
-        return redirect("local_users")
+    elif form.is_bound:
+        previous_groups = list(identity.groups.values_list("pk", flat=True)) if identity else []
+
+        def queue_affected_profiles(record):
+            if form.has_changed():
+                record_activity(request.user, "Local user saved" if identity else "Local user created", record.display_name)
+                queue_profiles(active_policies().filter(
+                    Q(local_group_id__in=previous_groups) | Q(local_group__identities=record),
+                ))
+
+        if save_form(form, request, "Local user saved.", after_save=queue_affected_profiles):
+            return redirect("local_users")
     if identity and request.user.is_superuser and action is None:
         context = edit_user_psk(request, identity, None, legacy=psk_only)
     return render(request, "directory/local_edit.html", {

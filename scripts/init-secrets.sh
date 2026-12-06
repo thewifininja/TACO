@@ -22,3 +22,5 @@ for name in django_key postgres_password database_password psk_key directory_key
     # Each container reads its own bind-mounted file as its service user.
     chmod 0444 "$path"
 done
+
+sh scripts/init-tls.sh

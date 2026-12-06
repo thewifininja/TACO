@@ -5,6 +5,7 @@ from django.core import signing
 
 from credentials.models import MAX_KEY_CLIENTS, KeyClientLimit
 from directory.models import LocalGroup, RemoteUserGroup
+from taco.schedule_forms import IntervalForm
 
 from .placement import ExistingGroup
 
@@ -91,6 +92,7 @@ class PlacementForm(forms.Form):
 POLICY_SETTINGS = (
     "vlan", "group_limit", "group_headroom", "max_profile_groups", "max_profile_keys",
     "approved_groups", "allow_create", "prefix", "client_limit_mode", "max_key_clients",
+    "deliver_new_remote_keys",
 )
 
 
@@ -106,6 +108,7 @@ class DeploymentPolicyForm(PlacementForm):
         label="Priority", min_value=1, max_value=10000, initial=100,
         help_text="Lower numbers win when policies overlap. Ties block deployment.",
     )
+    deliver_new_remote_keys = forms.BooleanField(label="Email newly deployed remote users their Wi-Fi key link", required=False)
 
     client_limit_mode = forms.ChoiceField(
         label="Concurrent clients per key", choices=KeyClientLimit.choices,
@@ -171,6 +174,8 @@ class DeploymentPolicyForm(PlacementForm):
         }
         if any(groups_by_name[name]["vlan"] != data["vlan"] for name in data["approved_groups"]):
             self.add_error("approved_groups", "Choose groups on the policy VLAN.")
+        if data.get("deliver_new_remote_keys") and data["user_group"].startswith("local:"):
+            self.add_error("deliver_new_remote_keys", "Automatic onboarding applies to remote user groups.")
         return data
 
 
@@ -213,3 +218,25 @@ def parse_groups(entries):
         seen.add(label)
         groups.append(ExistingGroup(label, vlan, used))
     return groups
+
+
+class RemovalThresholdForm(forms.Form):
+    profile_scope = forms.CharField(widget=forms.HiddenInput)
+    unlimited = forms.BooleanField(
+        required=False, label="Unlimited",
+        help_text="Turn off the count and percentage limits for this profile. Your limits are saved for when you turn Unlimited off.",
+    )
+    max_removals = forms.IntegerField(
+        min_value=0, max_value=1_000_000, label="Removal count limit",
+        help_text="With a limit of 5, a plan to remove 6 or more keys requires batch approval.",
+    )
+    max_percent = forms.IntegerField(
+        min_value=0, max_value=100, label="Removal percentage limit (%)",
+        help_text="TACO divides the number of proposed removals by the number of keys it manages that are currently present on this FortiGate profile.",
+    )
+
+
+class PreviewScheduleForm(IntervalForm):
+    profile_scope = forms.CharField(widget=forms.HiddenInput)
+    auto_apply = forms.BooleanField(label="Apply eligible remote key changes automatically", required=False)
+    resume_auto_apply = forms.BooleanField(label="Resume automation after verifying live inventory", required=False)

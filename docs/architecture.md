@@ -12,7 +12,7 @@ Use server-rendered TACO templates with custom HTML and CSS for the pilot. They 
 
 Use the Local Users screen as the design reference for operator lists. Keep the search field and submit icon on one line. Place a funnel beside each filterable column label and highlight active filters. Give table headers a distinct background and divider, and keep them visible as long lists scroll inside the table. Use compact buttons for row actions and reserve icon-only buttons for familiar actions such as editing. Style text links with the accent color and a visible keyboard focus indicator.
 
-First startup prompts for an administrator username and password on the local console. Browser setup requires the loopback bind setting and a localhost request, with reverse proxy HTTPS mode disabled until initialization is complete. The application creates the administrator and records setup completion in one transaction. The database marker keeps browser setup closed even if the operator account is later deleted.
+First startup prompts for an administrator username and password on the local console. Browser setup requires direct HTTPS, the loopback bind setting, and a localhost request. The application creates the administrator and records setup completion in one transaction. The database marker keeps browser setup closed even if the operator account is later deleted.
 
 ## Deployment
 
@@ -24,7 +24,7 @@ Support independent external connections running side by side. A school could sy
 
 Identify imported users, groups, and OUs by connection and provider object ID. Names and emails are display and search attributes. Where records overlap across connections, any account linking must be explicit. Adapters advertise the capabilities they support, so rules can use Google OUs where available and use groups for a provider that exposes a different organizational model.
 
-Administrators can add and manage multiple Google Workspace connections from the Remote User Sources table and source-type picker. A persistent connection has a stable UUID, an immutable provider customer ID, and an encrypted service account key. The worker dispatches queued work by connection, and the source details select the relevant source. Remote Users reads the latest successful sync per source, with optional source and name/email filters. Sample data is selected explicitly and stays outside the configured-source list. Disabling a connection or editing its credentials invalidates active syncs and retains the last successful snapshot. Scheduled syncs and additional adapters are future work.
+Administrators can add and manage multiple Google Workspace connections from the Remote User Sources table and source-type picker. A persistent connection has a stable UUID, an immutable provider customer ID, and an encrypted service account key. The worker dispatches queued work by connection and queues due syncs for enabled named sources. Remote Users reads the latest successful sync per source, with optional source and name/email filters. Sample data is selected explicitly and stays outside the configured-source list. Disabling a connection or editing its credentials invalidates active syncs and retains the last successful snapshot.
 
 ## Google Workspace pilot
 
@@ -32,7 +32,7 @@ Google Workspace is the first identity provider. The initial workflow is read-on
 
 - Import users, groups, memberships, and OUs. Scope identifiers to the provider connection. Resolve user OU paths against the imported OU hierarchy and store policy selections by Google resource ID.
 - Support group-only and OU-only policies and explicit any/all matching when both are present. Make inclusion of child OUs an explicit setting. Exclude suspended users by default.
-- Operators request manual full syncs from the custom UI. The worker claims durable requests with a six-minute lease that another worker can reclaim on expiry and publishes normalized identities, groups, memberships, and OU rows in one transaction. Publish only a complete snapshot. Keep the last successful data available when a sync fails and surface the failed run.
+- Operators request manual full syncs from the custom UI and can schedule recurring syncs. The worker claims durable requests with a 35-minute lease that another worker can reclaim on expiry. Google reads have a 30-minute deadline and retry selected throttling and server responses. Publish the normalized snapshot and any opted-in membership reconciliation and missing PSK issuance in one transaction. Keep the last successful data available when a sync fails and surface the failed run.
 - The pilot evaluates direct group membership. Confirm whether the intended access groups require nested membership before enabling downstream access changes.
 - The Google adapter uses read-only Directory API scopes and a service account with domain-wide delegation. Keep the service account key outside the image and repository. See the [deployment guide](deployment.md) for setup.
 - Use mocks to exercise policy previews and failure handling before connecting a live directory.
@@ -52,6 +52,16 @@ The credentials module stores one current WPA2 key per enabled local identity in
 ## Later milestones
 
 The remote issuance pilot below defines credential scope. Confirm secure handoff and removal timing before enabling automatic delivery or revocation. Validate FortiGate capabilities, API write boundaries, ownership, and revocation behavior in a lab before enabling infrastructure writes. Keep deployment mappings separate from credential issuance so changing a destination can reuse an existing credential.
+
+### Scheduled FortiGate previews
+
+The worker claims due schedules backed by PostgreSQL. Each schedule belongs to a FortiGate connection, management address, VDOM, and selected MPSK profile. A row lock advances the next run atomically with creating a run record. A uniqueness constraint prevents overlapping claims for the same schedule. Timed-out runs are marked failed, and their workers can no longer publish.
+
+A successful source import compares a normalized snapshot digest and checks only groups used by active FortiGate policies for changes to projected membership or applied identities. Equivalent snapshots preserve applied mappings. Applied membership, local user edits, credential changes, and deployment policy edits also mark affected profiles in the same database transaction. The worker coalesces pending changes per profile and records whether each preview was triggered by an input change, a periodic drift check, or both.
+
+Scheduled runs read live inventory and reuse the interactive planner without an operator or approval token. They store action counts and non-secret proposal details while preserving the last successful result through failures. Manual changes use a fresh interactive preview and the existing server-side approval checks.
+
+An administrator can opt a profile into remote key automation. A successful scheduled preview queues a separate worker claim. The worker rechecks the target scope, source snapshots, applied mappings, policy precedence, capacity, and live inventory. It applies one verified batch per claim and reevaluates before continuing. A committed claim marks work that may have reached FortiGate even if the process exits before committing the placement updates. The worker leaves such profiles paused for operator review. Previously held removals cannot become automatic solely because a later preview shows a smaller percentage.
 
 ### Proposed FortiGate placement
 

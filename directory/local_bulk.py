@@ -2,8 +2,10 @@ from django import forms
 from django.core import signing
 from django.db import transaction
 
+from accounts.activity import record_activity
 from credentials import psk
 from credentials.models import LocalPsk, PskEvent
+from infrastructure.preview_events import active_policies, queue_profiles
 
 from .models import LocalGroup, LocalIdentity
 
@@ -56,7 +58,11 @@ def apply_bulk_edit(selection, action, operator, *, groups=None, generator=None,
 
     if action in {"enable", "disable"}:
         enabled = action == "enable"
-        changed = selected.exclude(enabled=enabled).update(enabled=enabled)
+        changed_users = [user.pk for user in users if user.enabled != enabled]
+        changed = selected.filter(pk__in=changed_users).update(enabled=enabled)
+        if changed:
+            record_activity(operator, "Local users enabled" if enabled else "Local users disabled", f"{changed} users")
+            queue_profiles(active_policies().filter(local_group__identities__in=changed_users))
         return f"{changed} local user(s) {'enabled' if enabled else 'disabled'}."
 
     if action in {"add_groups", "remove_groups"}:
@@ -64,11 +70,18 @@ def apply_bulk_edit(selection, action, operator, *, groups=None, generator=None,
         locked_groups = list(LocalGroup.objects.select_for_update().filter(pk__in=group_ids).order_by("pk"))
         if len(locked_groups) != len(group_ids):
             raise BulkEditError("A selected group changed. Review the group selection and try again.")
+        affected_groups = set()
         for user in users:
+            current = set(user.groups.filter(pk__in=group_ids).values_list("pk", flat=True))
             if action == "add_groups":
                 user.groups.add(*locked_groups)
+                affected_groups.update(set(group_ids) - current)
             else:
                 user.groups.remove(*locked_groups)
+                affected_groups.update(current)
+        if affected_groups:
+            record_activity(operator, "Local group membership changed", f"{len(affected_groups)} groups")
+            queue_profiles(active_policies().filter(local_group_id__in=affected_groups))
         return f"Group membership updated for {len(users)} selected user(s)."
 
     revisions = key_revisions(users)

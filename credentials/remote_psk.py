@@ -6,6 +6,7 @@ from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
 from directory.models import DirectoryConnection, SyncRun
+from infrastructure.preview_events import queue_remote_keys
 
 from .forms import PskGenerationSettingsForm
 from .models import PskEvent, RemotePsk, RemotePskChange, RemotePskReveal
@@ -53,6 +54,7 @@ def save(connection_id, external_id, operator, plaintext, action, expected_revis
     credential.revision = revision + 1
     credential.save()
     RemotePskChange.objects.create(credential=credential, operator=operator, action=action)
+    queue_remote_keys(connection_id, [external_id])
 
 
 @transaction.atomic
@@ -71,11 +73,12 @@ def save_constraints(connection_id, external_id, operator, *, mode, maximum, exp
         credential.constraints_revision += 1
         credential.save(update_fields=["client_limit_mode", "max_key_clients", "constraints_revision"])
         RemotePskChange.objects.create(credential=credential, operator=operator, action=PskEvent.Action.CONSTRAINT)
+        queue_remote_keys(connection_id, [external_id])
 
 
 @transaction.atomic
 @sensitive_variables("encryption_key", "cipher")
-def issue_missing(connections, operator):
+def issue_missing(connections, operator, *, queue=True):
     connections = list(connections.select_for_update().order_by("pk"))
     issued = skipped = 0
     cipher = None
@@ -97,6 +100,7 @@ def issue_missing(connections, operator):
         if not generator.is_valid():
             raise PskError(f"Review the PSK generation settings for {connection.name} before generating keys.")
         batch = []
+        last_existing = existing.order_by("-pk").values_list("pk", flat=True).first() or 0
         for external_id in missing.values_list("external_id", flat=True).iterator(chunk_size=500):
             ciphertext = encrypt(cipher, connection.pk, external_id, generator.generate_key())
             batch.append(RemotePsk(
@@ -109,6 +113,8 @@ def issue_missing(connections, operator):
                 batch.clear()
         RemotePsk.objects.bulk_create(batch)
         issued += len(batch)
+        if queue:
+            queue_remote_keys(connection.pk, existing.filter(pk__gt=last_existing).values("external_id"))
     return issued, skipped
 
 
@@ -125,10 +131,10 @@ def reveal(pk, operator):
 
 
 @sensitive_variables("data", "plaintext")
-def decrypt(credential):
+def decrypt(credential, *, cipher=None):
     data = bytes(credential.ciphertext)
     try:
-        plaintext = AESGCM(load_key()).decrypt(
+        plaintext = (cipher if cipher is not None else AESGCM(load_key())).decrypt(
             data[:NONCE_SIZE], data[NONCE_SIZE:], binding(credential.connection_id, credential.external_id),
         )
     except (InvalidTag, ValueError):

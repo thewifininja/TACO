@@ -20,7 +20,8 @@ def setup_required():
 def local_setup_allowed(request):
     host, _ = split_domain_port(request.get_host())
     return (
-        not settings.HTTPS
+        settings.TLS_MODE == "direct"
+        and request.is_secure()
         and settings.BIND_IP == "127.0.0.1"
         and host in {"localhost", "127.0.0.1"}
     )
@@ -49,6 +50,6 @@ def provision_administrator(request):
             state.save(update_fields=["completed"])
 
         login(request, account)
-        return redirect("directory")
+        return redirect("dashboard")
 
     return render(request, "registration/setup.html", {"form": form})

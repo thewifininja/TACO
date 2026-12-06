@@ -1,0 +1,110 @@
+x-application: &application
+  image: ghcr.io/thewifininja/taco:v0.1.0-rc.1
+  platform: linux/amd64
+  init: true
+  environment:
+    TACO_TLS_MODE: direct
+    TACO_BIND_IP: 127.0.0.1
+    TACO_SECRET_KEY_FILE: /run/taco-storage/secrets/django_key
+    POSTGRES_PASSWORD_FILE: /run/taco-storage/secrets/database_password
+    TACO_PSK_KEY_FILE: /run/taco-storage/secrets/psk_key
+    TACO_DIRECTORY_KEY_FILE: /run/taco-storage/secrets/directory_key
+    TACO_FORTIGATE_KEY_FILE: /run/taco-storage/secrets/fortigate_key
+    TACO_TLS_CERT_FILE: /run/taco-storage/secrets/tls.crt
+    TACO_TLS_KEY_FILE: /run/taco-storage/secrets/tls.key
+  volumes:
+    - keys:/run/taco-storage:ro
+
+services:
+  web:
+    <<: *application
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${TACO_EXTENSION_PORT:-8043}:8000"
+    networks:
+      - database
+      - egress
+    healthcheck:
+      test: ["CMD", "python", "-m", "taco.healthcheck"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  initialize:
+    image: ${DESKTOP_PLUGIN_IMAGE}
+    entrypoint: ["taco-init-storage"]
+    command: []
+    # Docker Desktop supplies a restart policy when the extension omits one.
+    deploy:
+      restart_policy:
+        condition: none
+    network_mode: none
+    volumes:
+      - keys:/run/taco-storage
+      - postgres:/var/lib/postgresql/data:ro
+
+  db:
+    image: ${DESKTOP_PLUGIN_IMAGE}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: taco
+      POSTGRES_PASSWORD_FILE: /run/taco-storage/secrets/postgres_password
+      TACO_DATABASE_PASSWORD_FILE: /run/taco-storage/secrets/database_password
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - keys:/run/taco-storage:ro
+    networks:
+      - database
+    depends_on:
+      initialize:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d taco"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *application
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    deploy:
+      restart_policy:
+        condition: none
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - database
+
+  worker: &worker
+    <<: *application
+    command: ["python", "manage.py", "runworker", "--role", "directory"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - database
+      - egress
+
+  fortigate-worker:
+    <<: *worker
+    command: ["python", "manage.py", "runworker", "--role", "fortigate"]
+
+  mail-worker:
+    <<: *worker
+    command: ["python", "manage.py", "runworker", "--role", "mail"]
+
+volumes:
+  postgres:
+    name: ${TACO_EXTENSION_VOLUME_PREFIX:-taco-desktop-extension}-postgres
+  keys:
+    name: ${TACO_EXTENSION_VOLUME_PREFIX:-taco-desktop-extension}-keys
+
+networks:
+  database:
+    internal: true
+  egress:

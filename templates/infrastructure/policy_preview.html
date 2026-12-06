@@ -1,45 +1,81 @@
-<section class="card table-card operator-list-card stacked-card" aria-label="Deployment policy plan">
+{% load static %}
+<section class="card table-card operator-list-card sync-plan" aria-labelledby="sync-plan-heading" data-sync-plan>
   <div class="section-heading operator-list-toolbar">
     <div>
-      <h2>{{ selected_policy.name }}</h2>
-      <p class="muted">{{ selected_policy.group_label }}</p>
-      <p class="muted">VLAN {{ selected_policy.vlan }} · {{ policy_preview|length }} matched user{{ policy_preview|length|pluralize }}</p>
+      <h2 id="sync-plan-heading">{% if selected_policy %}{{ selected_policy.name }}{% else %}Proposed changes{% endif %}</h2>
+      <p class="muted">{{ policy_preview|length }} entr{{ policy_preview|length|pluralize:"y,ies" }}{% if selected_policy %} · VLAN {{ selected_policy.vlan }}{% endif %}</p>
     </div>
-    {% if remote_approval %}
-    <form method="post">
-      {% csrf_token %}
-      <button class="button primary" name="remote_approval" value="{{ remote_approval }}">Apply remote additions</button>
-    </form>
-    {% endif %}
-    <a class="button secondary" href="{% url 'fortigate_sync_preview' target.pk %}">Back to matched users</a>
+    <a class="button secondary" href="{{ policy_url }}">Refresh preview</a>
   </div>
-  <dl class="policy-plan-counts">
-    {% for action, count in policy_counts %}
-    <div><dt>{{ action }}</dt><dd>{{ count }}</dd></div>
+  {% if remote_batches %}
+  <details class="sync-approvals">
+    <summary>Remote additions ready to apply <span class="muted">({{ remote_batches|length }} batch{{ remote_batches|length|pluralize:"es" }})</span></summary>
+    {% for batch in remote_batches %}
+    <form method="post" action="{{ policy_url }}" class="section-heading">
+      {% csrf_token %}
+      <p><strong>{{ batch.group }}</strong> · {{ batch.count }} key{{ batch.count|pluralize }}<br><span class="muted">{{ batch.policy.name }} · VLAN {{ batch.policy.vlan }}</span></p>
+      <button class="button primary" name="remote_approval" value="{{ batch.approval }}">Apply remote additions</button>
+    </form>
     {% endfor %}
-  </dl>
-  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Proposed changes">
+  </details>
+  {% endif %}
+  {% if policy_preview %}
+  <div class="sync-plan-tools" data-plan-tools hidden>
+    <div class="sync-plan-filters" role="group" aria-label="Filter by result">
+      <button type="button" class="button secondary" data-plan-filter="" aria-pressed="true">All <span>{{ policy_preview|length }}</span></button>
+      {% for action, count in policy_counts %}
+      {% if count %}<button type="button" class="button secondary" data-plan-filter="{{ action }}" aria-pressed="false">{{ action }} <span>{{ count }}</span></button>{% endif %}
+      {% endfor %}
+    </div>
+    {% if not selected_policy and policies|length > 1 %}
+    <select aria-label="Filter by deployment policy" data-plan-policy>
+      <option value="">All deployment policies</option>
+      {% for policy in policies %}<option value="{{ policy.pk }}">{{ policy.name }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <input type="search" aria-label="Search preview results" placeholder="Search users, groups, or entries" data-plan-search>
+  </div>
+  {% endif %}
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Policy preview results">
     <table>
-      <thead><tr><th scope="col">User</th><th scope="col">Action</th><th scope="col">MPSK group / entry</th><th scope="col">Client limit</th><th scope="col">Reason</th></tr></thead>
+      <thead><tr><th scope="col">User</th><th scope="col">Result</th><th scope="col">MPSK group / entry</th><th scope="col">Client limit</th><th scope="col">Actions</th></tr></thead>
       <tbody>
         {% for change in policy_preview %}
-        <tr>
-          <td><strong>{{ change.person.name }}</strong><div class="muted">{{ change.person.identifier }}</div></td>
-          <td><span class="status {% if change.action == 'Add' %}succeeded{% else %}neutral{% endif %}">{{ change.action }}</span></td>
+        <tr data-plan-row="{{ change.action }}" data-plan-policy-id="{{ change.policy.pk }}">
+          <td data-plan-field><strong>{{ change.person.name }}</strong><div class="muted">{{ change.person.identifier }} · {{ change.person.source }}</div></td>
           <td>
+            <span class="status {% if change.action == 'Add' %}succeeded{% elif change.action == 'Blocked' or change.action == 'Remove' %}failed{% elif change.action == 'Update' or change.action == 'Replace' %}queued{% else %}neutral{% endif %}">{{ change.action }}</span>
+            <div class="sync-result-detail muted">{{ change.reason }}</div>
+          </td>
+          <td data-plan-field>
             {{ change.group|default:"—" }}
             {% if change.entry %}<div class="muted">{{ change.entry }}</div>{% endif %}
+            {% if change.policy %}<div class="sync-row-policy">{{ change.policy.name }} · VLAN {{ change.policy.vlan }}</div>{% endif %}
           </td>
           <td>
             {{ change.client_limit|default:"—" }}
             {% if change.override %}<div class="muted">Key override</div>{% endif %}
           </td>
-          <td>{{ change.reason }}</td>
+          <td>
+            {% if change.management_action == "remove" and large_removal_approval %}
+            <span class="muted">Held for batch approval</span>
+            {% elif change.management_approval %}
+            <form method="post" action="{{ policy_url }}">
+              {% csrf_token %}
+              <button class="button secondary row-action{% if change.management_action == 'remove' %} sync-destructive{% endif %}" name="management_approval" value="{{ change.management_approval }}">
+                {% if change.management_action == "adopt" %}Confirm ownership{% elif change.management_action == "remove" %}Remove key{% elif change.management_action == "replace" %}Replace key{% else %}Apply client limit{% endif %}
+              </button>
+            </form>
+            {% elif change.managed %}<span class="muted">Managed</span>{% else %}—{% endif %}
+          </td>
         </tr>
         {% empty %}
-        <tr><td colspan="5">No users match this policy.</td></tr>
+        <tr><td colspan="5" class="muted">No entries match the deployment policies for this profile.</td></tr>
         {% endfor %}
+        <tr data-plan-empty hidden><td colspan="5" class="muted">No entries match these filters.</td></tr>
       </tbody>
     </table>
   </div>
+  {% if policy_preview %}<div class="sync-plan-footer muted" role="status" data-plan-count hidden></div>{% endif %}
 </section>
+{% if policy_preview %}<script src="{% static 'sync-preview.js' %}" defer></script>{% endif %}

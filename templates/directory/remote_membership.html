@@ -1,37 +1,43 @@
 {% extends "base.html" %}
-{% block title %}{{ group.name }} membership · TACO{% endblock %}
+{% block title %}Edit remote group · TACO{% endblock %}
 {% block content %}
+{% url 'remote_group_edit' group.pk as edit_url %}
 <header class="page-heading">
-  <div><h1>{{ group.name }}</h1><p class="muted">{{ group.connection.name }} · {{ member_count }} applied members</p></div>
-  <div class="actions">
-    <a class="button secondary" href="{% url 'remote_group_edit' group.pk %}">Edit group</a>
-    <a class="button secondary" href="{% url 'user_groups' %}">User Groups</a>
-  </div>
+  <div><h1>Edit remote group</h1><p class="muted">{{ group.connection.name }} · {{ member_count }} applied member{{ member_count|pluralize }}</p></div>
+  <a class="button secondary" href="{% url 'user_groups' %}">Back to User Groups</a>
 </header>
-{% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
-{% if form %}
-<section class="card editor">
-  <h2>Membership mapping</h2>
-  <p class="muted">Choose one group or OU from the directory.</p>
-  <form method="post" class="stack">
-    {% csrf_token %}
-    {{ form.revision }}{{ form.non_field_errors }}
-    <div>{{ form.group.label_tag }}{{ form.group }}{{ form.group.errors }}</div>
-    <div>{{ form.org_unit.label_tag }}{{ form.org_unit }}{{ form.org_unit.errors }}</div>
-    <label class="check">{{ form.include_descendants }} Include child OUs</label>
-    <div><button class="button primary" type="submit" name="action" value="save">Save mapping</button></div>
-  </form>
-</section>
-{% else %}
-<section class="card empty">
-  <h2>Sync {{ group.connection.name }} first</h2>
-  <p class="muted">A completed sync provides the groups and OUs you can map here.</p>
-  <a class="button secondary" href="{% url 'directory' %}?source={{ group.connection.source }}">Open source</a>
-</section>
-{% endif %}
+<div class="connection-layout">
+  <section class="card editor">
+    <h2>Group details</h2>
+    <form method="post" action="{{ edit_url }}" class="stack">
+      {% csrf_token %}
+      {{ details_form.non_field_errors }}
+      <div>{{ details_form.name.label_tag }}{{ details_form.name }}{{ details_form.name.errors }}</div>
+      <div><button class="button secondary" type="submit">Save name</button></div>
+    </form>
+  </section>
+  <section class="card editor" id="membership" tabindex="-1">
+    <h2>Membership mapping</h2>
+    {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+    {% if form %}
+    <p class="muted">Choose one group or OU from the directory.</p>
+    <form method="post" action="{{ edit_url }}#membership" class="stack">
+      {% csrf_token %}
+      {{ form.revision }}{{ form.non_field_errors }}
+      <div>{{ form.group.label_tag }}{{ form.group }}{{ form.group.errors }}</div>
+      <div>{{ form.org_unit.label_tag }}{{ form.org_unit }}{{ form.org_unit.errors }}</div>
+      <label class="check">{{ form.include_descendants }} Include child OUs</label>
+      <div><button class="button primary" type="submit" name="action" value="save">Save mapping</button></div>
+    </form>
+    {% else %}
+    <p class="muted">Sync {{ group.connection.name }} first to load groups and organizational units.</p>
+    <div class="actions"><a class="button secondary" href="{% url 'directory' %}?source={{ group.connection.source }}#source-details">Open source</a></div>
+    {% endif %}
+  </section>
+</div>
 {% if blocked %}<p class="notice" role="status">{{ blocked }}</p>{% endif %}
 {% if plan %}
-<section class="card table-card">
+<section class="card table-card operator-list-card">
   <div class="section-heading">
     <div>
       <h2>Membership preview</h2>
@@ -39,32 +45,27 @@
       {% if latest_apply %}<p class="muted">Last applied {{ latest_apply.created_at|date:"M j, Y · H:i T" }}</p>{% endif %}
     </div>
     {% if preview_token %}
-    <form method="post">
+    <form method="post" action="{{ edit_url }}#membership">
       {% csrf_token %}
       <input type="hidden" name="preview_token" value="{{ preview_token }}">
       <button class="button primary" type="submit" name="action" value="apply">Apply membership</button>
     </form>
     {% endif %}
   </div>
-  <div class="table-scroll" tabindex="0" role="region" aria-label="Membership preview">
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Membership preview">
     <table>
       <thead><tr><th scope="col">User</th><th scope="col">Change</th></tr></thead>
       <tbody>
         {% for identity, label in page %}
-        <tr><td>{{ identity.display_name }}<div class="muted">{{ identity.email }}</div></td><td>{{ label }}</td></tr>
+        <tr><td><strong>{{ identity.display_name }}</strong><div class="muted">{{ identity.email }}</div></td>
+          <td><span class="status {% if label == 'Add' %}succeeded{% elif label == 'Remove' %}failed{% else %}neutral{% endif %}">{{ label }}</span></td></tr>
         {% empty %}
         <tr><td colspan="2" class="muted">No matching users.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-  {% if page.has_other_pages %}
-  <div class="section-heading">
-    {% if page.has_previous %}<a class="button secondary" href="{% querystring page=page.previous_page_number %}">Previous</a>{% endif %}
-    <span class="muted">Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
-    {% if page.has_next %}<a class="button secondary" href="{% querystring page=page.next_page_number %}">Next</a>{% endif %}
-  </div>
-  {% endif %}
+  {% include "components/pagination.html" %}
 </section>
 {% endif %}
 {% endblock %}

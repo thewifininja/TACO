@@ -6,7 +6,7 @@ x-application: &application
     POSTGRES_PASSWORD_FILE: /run/secrets/database_password
     TACO_ALLOWED_HOSTS: ${TACO_ALLOWED_HOSTS:-localhost,127.0.0.1}
     TACO_TRUSTED_ORIGINS: ${TACO_TRUSTED_ORIGINS:-}
-    TACO_HTTPS: ${TACO_HTTPS:-0}
+    TACO_TLS_MODE: ${TACO_TLS_MODE:-direct}
     TACO_BIND_IP: ${TACO_BIND_IP:-127.0.0.1}
     TACO_GOOGLE_CUSTOMER: ${TACO_GOOGLE_CUSTOMER:-}
   secrets:
@@ -51,12 +51,19 @@ services:
       TACO_FORTIGATE_KEY_FILE: /run/secrets/fortigate_key
       TACO_PSK_KEY_FILE: /run/secrets/psk_key
       TACO_DIRECTORY_KEY_FILE: /run/secrets/directory_key
+      TACO_TLS_CERT_FILE: /run/secrets/tls.crt
+      TACO_TLS_KEY_FILE: /run/secrets/tls.key
+      TACO_TLS_HEALTH_HOST: ${TACO_TLS_HEALTH_HOST:-localhost}
     secrets:
       - django_key
       - database_password
       - fortigate_key
       - psk_key
       - directory_key
+      - source: tls_certificate
+        target: tls.crt
+      - source: tls_private_key
+        target: tls.key
     restart: unless-stopped
     depends_on:
       migrate:
@@ -67,29 +74,45 @@ services:
       - ingress
       - database
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/healthz/', timeout=3).close()"]
+      test: ["CMD", "python", "-m", "taco.healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 5
     stop_grace_period: 35s
 
-  worker:
+  worker: &background-worker
     <<: *application
     environment:
       <<: *application-environment
       TACO_DIRECTORY_KEY_FILE: /run/secrets/directory_key
+      TACO_FORTIGATE_KEY_FILE: /run/secrets/fortigate_key
+      TACO_PSK_KEY_FILE: /run/secrets/psk_key
     secrets:
       - django_key
       - database_password
       - directory_key
+      - fortigate_key
+      - psk_key
     networks:
       - database
       - directory-egress
     restart: unless-stopped
-    command: ["python", "manage.py", "runworker"]
+    command: ["python", "manage.py", "runworker", "--role", "directory"]
     depends_on:
       migrate:
         condition: service_completed_successfully
+
+  fortigate-worker:
+    <<: *background-worker
+    command: ["python", "manage.py", "runworker", "--role", "fortigate"]
+
+  mail-worker:
+    <<: *background-worker
+    environment: *application-environment
+    secrets:
+      - django_key
+      - database_password
+    command: ["python", "manage.py", "runworker", "--role", "mail"]
 
 secrets:
   django_key:
@@ -104,6 +127,10 @@ secrets:
     file: ./secrets/psk_key
   directory_key:
     file: ./secrets/directory_key
+  tls_certificate:
+    file: ./secrets/tls.crt
+  tls_private_key:
+    file: ./secrets/tls.key
 
 volumes:
   postgres:

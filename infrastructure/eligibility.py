@@ -1,10 +1,11 @@
+from collections import defaultdict
 from dataclasses import dataclass, field
 from uuid import UUID
 
 from django.db.models import Exists, OuterRef
 
 from credentials.models import LocalPsk, RemotePsk
-from directory.models import Identity, SyncRun
+from directory.models import Identity, RemoteGroupMember, SyncRun
 
 
 @dataclass(frozen=True)
@@ -32,13 +33,14 @@ class Eligibility:
     status: str = ""
 
 
-def remote_state(connection):
+def remote_state(connection, group_ids):
     recent = SyncRun.objects.filter(source=connection.source).order_by("-pk").first()
     if not connection.enabled or not recent or recent.status != SyncRun.Status.SUCCEEDED:
         return None
+    applied_ids = RemoteGroupMember.objects.filter(group_id__in=group_ids).values("identity__external_id")
     return {
         person.external_id: person
-        for person in Identity.objects.filter(run=recent).annotate(
+        for person in Identity.objects.filter(run=recent, external_id__in=applied_ids).annotate(
             has_psk=Exists(RemotePsk.objects.filter(connection=connection, external_id=OuterRef("external_id"))),
         ).only(
             "external_id", "display_name", "email", "suspended",
@@ -46,7 +48,7 @@ def remote_state(connection):
     }
 
 
-def policy_people(policy, remote_states):
+def policy_people(policy, remote_states, group_ids):
     if policy.local_group_id:
         members = policy.local_group.identities.annotate(
             has_psk=Exists(LocalPsk.objects.filter(identity_id=OuterRef("pk")))
@@ -61,7 +63,7 @@ def policy_people(policy, remote_states):
     group = policy.remote_group
     connection = group.connection
     if connection.pk not in remote_states:
-        remote_states[connection.pk] = remote_state(connection)
+        remote_states[connection.pk] = remote_state(connection, group_ids[connection.pk])
     current = remote_states[connection.pk]
     for membership in group.members.select_related("identity"):
         identity = membership.identity
@@ -82,10 +84,15 @@ def policy_people(policy, remote_states):
 
 
 def evaluate_policies(policies):
+    policies = list(policies)
     rows = {}
     remote_states = {}
+    group_ids = defaultdict(set)
     for policy in policies:
-        for key, person in policy_people(policy, remote_states):
+        if policy.remote_group_id:
+            group_ids[policy.remote_group.connection_id].add(policy.remote_group_id)
+    for policy in policies:
+        for key, person in policy_people(policy, remote_states, group_ids):
             if key not in rows:
                 rows[key] = Eligibility(person)
             rows[key].matches.append(policy)

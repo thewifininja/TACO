@@ -4,10 +4,10 @@
 {% block content %}
 <header class="page-heading">
   <div><h1>Local users</h1><p class="muted">Manage network identities stored in TACO.</p></div>
-  <div class="actions">
+  {% if not request.key_access %}<div class="actions">
     <a class="button secondary" href="{% url 'local_preview' %}">Preview access</a>
     <a class="button primary" href="{% url 'local_user_new' %}">Add user</a>
-  </div>
+  </div>{% endif %}
 </header>
 <section class="card table-card operator-list-card viewport-list local-users-card">
   <div class="section-heading operator-list-toolbar">
@@ -16,7 +16,7 @@
     <div class="actions">
       <p class="muted">{{ identities|length }} {% if identities|length == 1 %}user{% else %}users{% endif %}</p>
       {% if has_filters or filters.errors %}<a class="button secondary" href="{% url 'local_users' %}">Clear filters</a>{% endif %}
-      {% if identities %}
+      {% if identities and not request.key_access %}
       <form id="local-user-selection" method="post" action="{% url 'local_user_bulk_edit' %}">
         {% csrf_token %}
         <button class="button secondary" name="action" value="review">Bulk edit</button>
@@ -28,45 +28,52 @@
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Local users">
     <table aria-label="Local users">
       <thead><tr>
-        <th scope="col" aria-label="Selection">
+        {% if not request.key_access %}<th scope="col" aria-label="Selection">
           {% if identities %}<input type="checkbox" aria-label="Select all displayed users" data-select-all hidden>{% endif %}
-        </th>
+        </th>{% endif %}
         <th scope="col" aria-label="User">{% include "components/column_filter.html" with heading="User" field=filters.email %}</th>
         <th scope="col" aria-label="Groups">{% include "components/column_filter.html" with heading="Groups" field=filters.group %}</th>
         <th scope="col" aria-label="Status">{% include "components/column_filter.html" with heading="Status" field=filters.status %}</th>
-        {% if user.is_superuser %}
+        {% if show_keys %}
         <th scope="col" aria-label="Wi-Fi PSK">{% include "components/column_filter.html" with heading="Wi-Fi PSK" field=filters.psk align_end=True %}</th>
         {% endif %}
-        <th scope="col">Actions</th>
+        {% if not request.key_access %}<th scope="col">Actions</th>{% endif %}
       </tr></thead>
       <tbody>
         {% for identity in identities %}
         <tr>
-          <td><input type="checkbox" name="users" value="{{ identity.pk }}" form="local-user-selection"
-                     aria-label="Select {{ identity.display_name }} ({{ identity.username }})"></td>
+          {% if not request.key_access %}<td><input type="checkbox" name="users" value="{{ identity.pk }}" form="local-user-selection"
+                     aria-label="Select {{ identity.display_name }} ({{ identity.username }})"></td>{% endif %}
           <td>
             <strong>{{ identity.display_name }}</strong>
             <div class="muted">{{ identity.username }}{% if identity.email %} · {{ identity.email }}{% endif %}</div>
           </td>
           <td>{% for group in identity.groups.all %}{{ group.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
           <td>{% if identity.enabled %}<span class="status succeeded">Enabled</span>{% else %}<span class="status neutral">Disabled</span>{% endif %}</td>
-          {% if user.is_superuser %}
+          {% if show_keys %}
           <td>
+            <div class="row-key-controls">
             {% if identity.has_psk and identity.enabled %}
+            {% if can_reveal_key %}
             {% url 'reveal_local_psk' identity.pk as reveal_url %}
             {% include "credentials/inline_psk.html" with field_id=identity.pk display_name=identity.display_name %}
+            {% endif %}
+            {% if request.key_access.reset_local %}
+            <a class="button secondary" href="{% url 'reset_local_psk' identity.pk %}" aria-label="Reset key for {{ identity.display_name }}">Reset key</a>
+            {% endif %}
             {% else %}
             <span class="muted">{% if identity.has_psk %}Unavailable{% else %}No key{% endif %}</span>
             {% endif %}
+            </div>
           </td>
           {% endif %}
-          <td>
+          {% if not request.key_access %}<td>
             {% url 'local_user_edit' identity.pk as edit_url %}
             {% include "components/edit_link.html" with edit_label="Edit "|add:identity.display_name %}
-          </td>
+          </td>{% endif %}
         </tr>
         {% empty %}
-        <tr><td class="table-empty muted" colspan="{% if user.is_superuser %}6{% else %}5{% endif %}">
+        <tr><td class="table-empty muted" colspan="{% if request.key_access %}4{% elif show_keys %}6{% else %}5{% endif %}">
           {% if has_filters %}No users match these filters.{% else %}No local users yet.{% endif %}
         </td></tr>
         {% endfor %}
@@ -75,8 +82,8 @@
   </div>
 </section>
 {% include "components/list_script.html" %}
-<script src="{% static 'local-users.js' %}" defer></script>
-{% if user.is_superuser and identities %}
+{% if not request.key_access %}<script src="{% static 'local-users.js' %}" defer></script>{% endif %}
+{% if can_reveal_key and identities %}
 <script src="{% static 'inline-psk.js' %}" defer></script>
 {% endif %}
 {% endblock %}

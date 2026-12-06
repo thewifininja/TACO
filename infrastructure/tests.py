@@ -63,6 +63,24 @@ class FortiGateDiscoveryTests(SimpleTestCase):
                 self.assertEqual(key["concurrent-client-limit-type"], mode)
                 self.assertEqual(key.get("concurrent-clients"), maximum)
 
+    def test_targeted_client_limit_script_contains_no_passphrase_or_other_entry(self):
+        from base64 import b64decode
+
+        from .fortigate import update_key_client_limit
+
+        with patch("infrastructure.fortigate.request_mpsk_json", return_value={"status": "success"}) as request:
+            update_key_client_limit("https://gate.example.test", "root", "token", None, "Campus", "Lab", "test-key", "specified", 2)
+            with self.assertRaisesMessage(DiscoveryError, "cannot be used"):
+                update_key_client_limit(
+                    "https://gate.example.test", "root", "token", None, "Campus", "Lab", 'key"\nend', "specified", 2,
+                )
+        request.assert_called_once()
+        path = request.call_args.args[-1]
+        self.assertEqual(path, "/api/v2/monitor/system/config-script/upload")
+        commands = b64decode(request.call_args.kwargs["data"]["file_content"]).decode()
+        self.assertIn('edit "test-key"\nset concurrent-client-limit-type specified\nset concurrent-clients 2', commands)
+        self.assertNotIn("passphrase", commands)
+
     def test_key_check_inventory_exposes_only_key_names(self):
         payload = {"status": "success", "results": [{
             "name": "Campus", "mpsk-group": [{
@@ -217,7 +235,7 @@ class FortiGateOnboardingTests(TestCase):
         inventory = {"profiles": [{"name": "Campus", "groups": [
             {"name": "Students", "vlan": 912, "key_count": 7},
         ]}]}
-        with patch("infrastructure.views.discover", return_value=inventory) as discover_mock:
+        with patch("infrastructure.profile.discover", return_value=inventory) as discover_mock:
             self.assertRedirects(self.client.post(url, {"action": "scan"}), url)
             discover_mock.assert_called_once_with(
                 "https://192.0.2.1:8443", "school", "example-token", None, skip_certificate_validation=False,
@@ -240,7 +258,7 @@ class FortiGateOnboardingTests(TestCase):
 
         target = self.save_connection()
         url = reverse("fortigate_profile", args=[target.pk])
-        with patch("infrastructure.views.create_profile") as create:
+        with patch("infrastructure.profile.create_profile") as create:
             response = self.client.post(url, {"action": "create", "name": "TACO-Staff"})
             self.assertContains(response, "This field is required.")
             create.assert_not_called()
@@ -282,7 +300,7 @@ class FortiGateOnboardingTests(TestCase):
         })
         self.assertRedirects(response, profile)
         self.assertContains(self.client.get(profile), "Certificate validation is off")
-        with patch("infrastructure.views.discover", return_value={"profiles": []}) as scan:
+        with patch("infrastructure.profile.discover", return_value={"profiles": []}) as scan:
             self.assertRedirects(self.client.post(profile, {"action": "scan"}), profile)
             self.assertTrue(scan.call_args.kwargs["skip_certificate_validation"])
 

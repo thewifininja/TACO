@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% load static tz %}
+{% block title %}Directory sync schedule · TACO{% endblock %}
+{% block content %}
+{% url 'directory' as sources_url %}
+<header class="page-heading">
+  <div><h1>Directory sync schedule</h1><p class="muted">{{ connection.name }} · {{ connection.get_provider_display }}</p></div>
+  <a class="button secondary" href="{{ sources_url }}?source={{ connection.source }}#source-details">Back to source</a>
+</header>
+<form method="post" class="card editor stack">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  <p>A successful sync checks for changes that affect FortiGate profiles.</p>
+  <div>{{ form.interval_minutes.label_tag }}{{ form.interval_minutes }}{{ form.interval_minutes.errors }}</div>
+  <div><label class="check">{{ form.prepare_on_sync }} {{ form.prepare_on_sync.label }}</label>{{ form.prepare_on_sync.errors }}</div>
+  <p class="muted">This applies saved group mappings and generates keys for active users who need one. Existing keys are preserved.</p>
+  <div><label class="check">{{ form.compact_old_snapshots }} {{ form.compact_old_snapshots.label }}</label>{{ form.compact_old_snapshots.errors }}</div>
+  <p class="muted">Compaction discards old imported directory data. Sync history, stored keys, and identities still referenced by applied groups are retained.</p>
+  {% if not connection.enabled %}
+  <p class="muted">The source is disabled. Scheduled syncs resume when it is enabled.</p>
+  {% elif connection.next_sync_at %}
+  <p class="muted">Next sync <time data-local-time datetime="{{ connection.next_sync_at|date:'c' }}">{{ connection.next_sync_at|utc|date:"M j, Y · H:i T" }}</time></p>
+  {% else %}
+  <p class="muted">Scheduling is off.</p>
+  {% endif %}
+  <div><button class="button primary" type="submit">Save schedule</button></div>
+</form>
+<script src="{% static 'local-time.js' %}" defer></script>
+{% endblock %}

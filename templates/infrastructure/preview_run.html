@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% load static tz %}
+{% block title %}Saved FortiGate preview · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div>
+    <h1>Saved preview</h1>
+    <p class="muted">{{ target.name }} · {{ target.profile }} · <time data-local-time datetime="{{ run.finished_at|date:'c' }}">{{ run.finished_at|utc|date:"M j, Y · H:i T" }}</time></p>
+  </div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fortigate_preview_schedule' target.pk %}">Run history</a>
+    <a class="button primary" href="{% url 'fortigate_sync_preview' target.pk %}">Open live preview</a>
+  </div>
+</header>
+{% if run.result.held_removals %}
+<p class="notice" role="status">{{ run.result.held_removals }} proposed removal{{ run.result.held_removals|pluralize }} exceeded the profile’s approval thresholds at the time of this preview.</p>
+{% endif %}
+<section class="card table-card operator-list-card" aria-labelledby="saved-plan">
+  <div class="section-heading">
+    <div>
+      <h2 id="saved-plan">Proposed changes</h2>
+      {% if run.result.counts %}<p class="muted">{% for action, count in run.result.counts.items %}{{ action }} {{ count }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+    </div>
+  </div>
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Saved preview results">
+    <table>
+      <thead><tr><th scope="col">User</th><th scope="col">Result</th><th scope="col">MPSK group / entry</th><th scope="col">Client limit</th></tr></thead>
+      <tbody>
+        {% for change in page %}
+        <tr>
+          <td><strong>{{ change.user }}</strong><div class="muted">{{ change.source }}</div></td>
+          <td><strong>{{ change.action }}</strong><div class="muted">{{ change.reason }}</div></td>
+          <td>{{ change.group|default:"—" }}{% if change.entry %}<div class="muted">{{ change.entry }}</div>{% endif %}{% if change.policy %}<div class="muted">{{ change.policy }}</div>{% endif %}</td>
+          <td>{{ change.client_limit|default:"—" }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="muted">No changes were proposed.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "components/pagination.html" %}
+</section>
+<script src="{% static 'local-time.js' %}" defer></script>
+{% endblock %}

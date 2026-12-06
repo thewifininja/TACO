@@ -1,4 +1,5 @@
 import re
+from datetime import timedelta
 
 from django.conf import settings
 from django import forms
@@ -8,6 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Max, Q
+from django.utils import timezone
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -15,10 +17,13 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
+from accounts.activity import record_activity
 from credentials import psk, remote_psk
 from credentials.forms import PskGenerationSettingsForm
 from credentials.models import RemotePsk
+from infrastructure.preview_events import active_policies, queue_profiles
 from taco.list_forms import OperatorListFilter
+from taco.schedule_forms import IntervalForm
 from taco.views import require_operator
 
 from .connection_forms import GoogleConnectionForm, SampleConnectionForm
@@ -59,6 +64,11 @@ def source_context(connection, *, builtin=False):
         "sync_url": source_url("sync", connection, builtin=builtin),
         "remote_users_url": source_url("remote_users", connection, builtin=builtin),
     }
+
+
+class SourceScheduleForm(IntervalForm):
+    prepare_on_sync = forms.BooleanField(label="Apply group mappings and generate missing keys after each sync", required=False)
+    compact_old_snapshots = forms.BooleanField(label="Compact directory snapshots older than the last two successful syncs", required=False)
 
 
 @login_required
@@ -145,6 +155,47 @@ def request_sync(request):
 
 @login_required
 @never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+@transaction.atomic
+def sync_schedule(request, pk):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    connections = DirectoryConnection.objects.defer("encrypted_key")
+    if request.method == "POST":
+        connections = connections.select_for_update()
+    connection = get_object_or_404(connections, pk=pk)
+    form = SourceScheduleForm(
+        request.POST if request.method == "POST" else None,
+        initial={
+            "interval_minutes": connection.sync_interval_minutes, "prepare_on_sync": connection.prepare_on_sync,
+            "compact_old_snapshots": connection.compact_old_snapshots,
+        },
+    )
+    if form.is_valid():
+        interval = form.cleaned_data["interval_minutes"]
+        if interval != connection.sync_interval_minutes:
+            connection.sync_interval_minutes = interval
+            connection.next_sync_at = timezone.now() + timedelta(minutes=interval) if interval else None
+            connection.save(update_fields=["sync_interval_minutes", "next_sync_at"])
+            record_activity(request.user, "Directory sync schedule changed", connection.name)
+        if connection.prepare_on_sync != form.cleaned_data["prepare_on_sync"]:
+            connection.prepare_on_sync = form.cleaned_data["prepare_on_sync"]
+            connection.save(update_fields=["prepare_on_sync"])
+            if connection.prepare_on_sync and connection.enabled:
+                queue_sync(request.user, connection.source)
+            record_activity(request.user, "Directory automation changed", connection.name, administrator_only=True)
+        if connection.compact_old_snapshots != form.cleaned_data["compact_old_snapshots"]:
+            connection.compact_old_snapshots = form.cleaned_data["compact_old_snapshots"]
+            connection.save(update_fields=["compact_old_snapshots"])
+            record_activity(request.user, "Directory snapshot retention changed", connection.name, administrator_only=True)
+        messages.success(request, "Directory sync settings saved.")
+        return HttpResponseRedirect(source_url("directory", connection) + "#source-details")
+    return render(request, "directory/sync_schedule.html", {"connection": connection, "form": form})
+
+
+@login_required
+@never_cache
 @require_safe
 def add_connection(request):
     require_operator(request)
@@ -175,9 +226,11 @@ def generate_remote_keys(request):
     connection = requested_connection(request)
     if request.GET.get("source") == "builtin":
         raise Http404
-    sources = DirectoryConnection.objects.filter(provider=DirectoryConnection.Provider.GOOGLE).defer("encrypted_key")
+    sources = DirectoryConnection.objects.defer("encrypted_key")
     if connection:
         sources = sources.filter(pk=connection.pk)
+    else:
+        sources = sources.filter(provider=DirectoryConnection.Provider.GOOGLE)
     try:
         issued, skipped = remote_psk.issue_missing(sources, request.user)
     except psk.PskError as error:
@@ -239,22 +292,26 @@ def remote_users(request):
         identities = identities.filter(suspended=status == "suspended")
     page = Paginator(identities, 50).get_page(request.GET.get("page"))
     rows = [(identity, names[identity.run.source]) for identity in page]
+    access = request.key_access
+    show_keys = False
     generate_url = None
-    if request.user.is_superuser and not builtin:
-        google_sources = [
+    if (request.user.is_superuser or (access and access.remote)) and not builtin:
+        key_sources = [
             item for item in context["connections"]
-            if item.provider == DirectoryConnection.Provider.GOOGLE and (connection is None or item.pk == connection.pk)
+            if (item.pk == connection.pk if connection is not None else access or item.provider == DirectoryConnection.Provider.GOOGLE)
         ]
-        if google_sources:
-            generate_url = source_url("generate_remote_keys", connection)
+        if key_sources:
+            show_keys = True
+            if request.user.is_superuser:
+                generate_url = source_url("generate_remote_keys", connection)
             keys = {
                 (connection_id.hex, external_id): pk
                 for pk, connection_id, external_id in RemotePsk.objects.filter(
-                    connection_id__in=[item.pk for item in google_sources],
+                    connection_id__in=[item.pk for item in key_sources],
                     external_id__in=[identity.external_id for identity, _ in rows],
                 ).values_list("pk", "connection_id", "external_id")
             }
-            enabled_sources = [item.source for item in google_sources if item.enabled]
+            enabled_sources = [item.source for item in key_sources if item.enabled]
             latest_run_ids = set(
                 SyncRun.objects.filter(source__in=enabled_sources).order_by().values("source")
                 .annotate(latest=Max("pk")).values_list("latest", flat=True)
@@ -263,7 +320,8 @@ def remote_users(request):
                 identity.can_edit_key = identity.run_id in latest_run_ids and not identity.suspended
                 identity.remote_key_id = keys.get((identity.run.source, identity.external_id))
     return render(request, "directory/remote_users.html", {
-        **context, **table_context, "rows": rows, "page": page, "generate_url": generate_url,
+        **context, **table_context, "rows": rows, "page": page, "generate_url": generate_url, "show_keys": show_keys,
+        "can_reveal_key": request.user.is_superuser or bool(access and access.reveal_remote),
     })
 
 
@@ -312,8 +370,12 @@ def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOG
                 form.add_error("service_account_key", str(error))
             else:
                 connection.save()
+                if form.has_changed() or (generation_form and generation_form.has_changed()):
+                    record_activity(request.user, "Remote source settings saved", connection.name, administrator_only=True)
                 if instance and {"subject", "enabled", "service_account_key"}.intersection(form.changed_data):
                     invalidate_active_syncs(connection)
+                if instance and {"enabled", "name"}.intersection(form.changed_data):
+                    queue_profiles(active_policies().filter(remote_group__connection=connection))
                 messages.success(request, "Directory connection saved.")
                 return HttpResponseRedirect(source_url("directory", connection))
 

@@ -208,22 +208,27 @@ class LocalPskTests(TestCase):
         self.generate()
         listing = self.client.get(reverse("local_users"))
         url = reverse("reveal_local_psk", args=[self.identity.pk])
+        edit_url = reverse("local_user_edit", args=[self.identity.pk])
+        editor = self.client.get(edit_url)
         self.assertContains(listing, "Reveal PSK")
         self.assertContains(listing, 'value="••••••••"')
         self.assertContains(listing, 'aria-pressed="false"')
         self.assertContains(listing, url)
+        self.assertContains(editor, f'data-inline-psk="{url}"')
+        self.assertContains(editor, "inline-psk.js")
         self.assertEqual(PskEvent.objects.filter(action=PskEvent.Action.REVEALED).count(), 0)
         self.assertEqual(self.client.get(url).status_code, 405)
 
         protected = Client(enforce_csrf_checks=True)
         protected.force_login(self.admin)
         self.assertEqual(protected.post(url).status_code, 403)
-        protected.get(reverse("local_users"))
+        protected.get(edit_url)
         token = protected.cookies["csrftoken"].value
         response = protected.post(url, {"csrfmiddlewaretoken": token})
         self.assertEqual(response.status_code, 200)
         plaintext = response.json()["key"]
         self.assertNotContains(listing, plaintext)
+        self.assertNotContains(editor, plaintext)
         self.assertIn("no-store", response.headers["Cache-Control"])
         self.assertEqual(PskEvent.objects.get(action=PskEvent.Action.REVEALED).operator, self.admin)
 
@@ -232,6 +237,7 @@ class LocalPskTests(TestCase):
         self.identity.enabled = False
         self.identity.save(update_fields=["enabled"])
         self.client.force_login(self.admin)
+        self.assertNotContains(self.client.get(edit_url), "data-inline-psk")
         self.assertEqual(self.client.post(url).status_code, 409)
         self.assertEqual(PskEvent.objects.filter(action=PskEvent.Action.REVEALED).count(), 1)
 
