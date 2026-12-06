@@ -35,21 +35,20 @@ In **Remote User Sources**, select the sample source and run **Sync directory**.
 
 ## Start a Docker Desktop sandbox
 
-Start Docker Desktop and run these commands from a shell using its Docker context. The separate checkout, Compose project name, and localhost port keep this sandbox independent of a TACO deployment on port 8000. This starts the prebuilt GHCR release with a fresh PostgreSQL volume and the sample directory.
+Start Docker Desktop. From a TACO checkout, run the launcher with `sh scripts/start-desktop.sh`. For a standalone installation, download the launcher and run it in a shell with curl and OpenSSL.
 
 ```sh
-git clone --depth 1 --branch v0.1.0-rc.1 https://github.com/thewifininja/TACO.git taco-desktop
-cd taco-desktop
-sed -e 's|^TACO_IMAGE=.*|TACO_IMAGE=ghcr.io/thewifininja/taco:v0.1.0-rc.1|' -e 's|^TACO_PORT=.*|TACO_PORT=8001|' .env.example > .env
-printf '\nCOMPOSE_PROJECT_NAME=taco-desktop\n' >> .env
-./scripts/init-secrets.sh
-docker compose pull db web
-docker compose up -d --no-build --wait
+curl -fsSLo start-desktop.sh https://raw.githubusercontent.com/thewifininja/TACO/refs/heads/codex/fortigate-key-ownership/scripts/start-desktop.sh
+sh start-desktop.sh
 ```
 
-Open [TACO on port 8001](https://localhost:8001) from the Docker Desktop host. Trust the sandbox certificate before completing the first administrator setup. Docker Desktop groups the six services under **Containers → taco-desktop**. Use `docker compose stop` to stop the sandbox and retain its data.
+Open [TACO on port 8001](https://localhost:8001) from the Docker Desktop host. Trust the certificate at the path the launcher prints, then create the first administrator. Docker Desktop groups the stack under **Containers → taco-desktop**. Rerun the launcher to start the same installation again.
 
-The published release candidate targets `linux/amd64`. On an ARM host with emulation available, set `DOCKER_DEFAULT_PLATFORM=linux/amd64` for the pull and startup commands. For code changes, use the Docker Desktop context with the [source build workflow](#build-from-source-for-development).
+The installer creates and mounts the `taco-desktop_postgres` volume for you. The database survives reboot and container recreation. Keep that volume and the setup folder, which defaults to `~/.local/share/taco-desktop` or `$XDG_DATA_HOME/taco-desktop` if set. The folder contains the keys TACO needs to read the database. Removing the volume erases the database.
+
+This sandbox uses the published `linux/amd64` image. On ARM hosts, the launcher selects the AMD64 image for Docker Desktop to emulate. For an alternate setup folder or initial port, set `TACO_DESKTOP_DIR` or `TACO_DESKTOP_PORT` before launch. If you already installed the `taco-desktop` project using Compose, point `TACO_DESKTOP_DIR` to the original folder so the named volume is reopened with its existing keys.
+
+For code changes, use the [source build workflow](#build-from-source-for-development).
 
 ## Configure the host and HTTPS
 

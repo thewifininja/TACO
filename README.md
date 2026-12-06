@@ -19,7 +19,7 @@ docker compose up -d --no-build --wait
 
 Open [TACO on localhost](https://localhost:8000) from the deployment host. Trust the generated `secrets/tls.crt` certificate before creating the first administrator. See the full guide for recipient-accessible HTTPS, Google Workspace, FortiGate, SMTP, the first live rollout, and backup and recovery. [Docker Compose deployment guide](docs/deployment.md)
 
-For an isolated development install in Docker Desktop, use the [GHCR sandbox on port 8001](docs/deployment.md#start-a-docker-desktop-sandbox).
+For a local Docker Desktop install with automatic storage setup, use the [Docker Desktop launcher](docs/deployment.md#start-a-docker-desktop-sandbox).
 
 - [Architecture and pilot scope](docs/architecture.md)
 - [Progress and handoff](docs/continuity.md)
