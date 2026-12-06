@@ -185,7 +185,11 @@ def edit_user_psk(request, identity, action, *, legacy):
             else:
                 return render(request, "400.html", status=400)
     except psk.PskError as exc:
-        error = str(exc)
+        bound_form = {"constraints": constraints_form, "generate": generate_form, "manual": manual_form}.get(action)
+        if bound_form is not None:
+            bound_form.add_error(None, str(exc))
+        else:
+            error = str(exc)
 
     return {
         "credential": credential,

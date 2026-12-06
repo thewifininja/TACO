@@ -154,6 +154,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Added a per-run passphrase format to bulk regeneration approval. | Verified an immediate local job with a custom digits-only length and a scheduled remote job using four underscore-separated words through Chrome and the PostgreSQL worker. |
 | 2026-12-06 | Aligned local and remote regeneration actions and added cancellation and opt-in replacement email. | Verified draft and scheduled cancellation in Chrome, manual and automatic FortiGate read-back with mocks, one email after both managed profiles confirmed, and suppression after an address change. A fresh PostgreSQL restore recovered the original administrator and key while omitting job approvals and pending replacement email. |
 | 2026-12-06 | Added administrator-only deletion for local users and named remote sources. | Verified confirmed cleanup and dependency blocking with dummy records on SQLite and PostgreSQL. Deletion performs no provider writes. A separate, verified FortiGate placement retirement workflow is still needed for deployed local keys. |
+| 2026-12-06 | Aligned local and remote user editors. | The editors share inline Wi-Fi key controls and collapsible forms. Verified responsive layouts, key reveal and hide, constraint saving, and the separate deletion confirmation using dummy users in Chromium. |
 
 ## Workstation development
 

@@ -1,30 +1,27 @@
 {% extends "base.html" %}
-{% load static %}
 {% block title %}{{ title }} · TACO{% endblock %}
 {% block content %}
 <header class="page-heading">
   <div><h1>{{ title }}</h1>{% if identity %}<p class="muted">{{ identity.username }}</p>{% endif %}</div>
-  {% if show_psk_editor %}<div class="actions">
-    <a class="button secondary" href="#wifi-psk">Wi-Fi PSK</a>
-    <a class="button secondary sync-destructive" href="{% url 'local_user_delete' identity.pk %}">Delete user</a>
-  </div>{% endif %}
 </header>
-<form class="card editor stack" method="post" action="{% if identity %}{% url 'local_user_edit' identity.pk %}{% else %}{% url 'local_user_new' %}{% endif %}">
+<div class="user-editor{% if show_psk_editor %} user-editor-split{% endif %}">
+<form class="card user-editor-card" method="post" action="{% if identity %}{% url 'local_user_edit' identity.pk %}{% else %}{% url 'local_user_new' %}{% endif %}">
   {% csrf_token %}
+  {% if identity %}<h2>User details</h2>{% endif %}
   {{ form.non_field_errors }}
-  {% for field in form %}
-    {% if field.name == "enabled" %}
-    <div><label class="check">{{ field }} {{ field.label }}</label>{{ field.errors }}</div>
-    {% elif field.name == "groups" %}
-    <fieldset class="group-options">
-      <legend>{{ field.label }}</legend>
-      {{ field.errors }}
-      {% if has_groups %}{{ field }}{% else %}<p class="muted">No groups to assign. <a href="{% url 'user_groups' %}">Open User Groups</a></p>{% endif %}
-    </fieldset>
-    {% else %}
-    <div>{{ field.label_tag }}{{ field }}{{ field.errors }}</div>
+  <div class="user-name-fields">
+    <div>{{ form.username.label_tag }}{{ form.username }}{{ form.username.errors }}</div>
+    <div>{{ form.display_name.label_tag }}{{ form.display_name }}{{ form.display_name.errors }}</div>
+  </div>
+  <div>{{ form.email.label_tag }}{{ form.email }}{{ form.email.errors }}</div>
+  <div><label class="check">{{ form.enabled }} {{ form.enabled.label }}</label>{{ form.enabled.errors }}</div>
+  <fieldset class="group-options user-membership">
+    <legend>{{ form.groups.label }}</legend>
+    {{ form.groups.errors }}
+    {% if has_groups %}{{ form.groups }}{% else %}
+    <div class="actions"><p class="muted">No groups to assign.</p><a class="button secondary row-action" href="{% url 'user_groups' %}">User Groups</a></div>
     {% endif %}
-  {% endfor %}
+  </fieldset>
   {% if generation_form %}
   <fieldset class="placement-section inline-psk">
     <legend>Wi-Fi PSK</legend>
@@ -44,13 +41,21 @@
     </div>
   </fieldset>
   {% endif %}
-  <div class="actions">
-    <button class="button primary" type="submit">Save</button>
+  <div class="actions user-editor-footer">
+    <button class="button primary" type="submit">{% if identity %}Save user details{% else %}Add user{% endif %}</button>
     <a class="button secondary" href="{% url 'local_users' %}">Cancel</a>
   </div>
 </form>
 {% if show_psk_editor %}
-{% include "credentials/local_psk.html" %}
-{% if credential and psk_enabled and not plaintext %}<script src="{% static 'inline-psk.js' %}" defer></script>{% endif %}
+  {% url 'local_user_edit' identity.pk as edit_url %}
+  {% url 'reveal_local_psk' identity.pk as reveal_url %}
+  {% if credential %}{% url 'send_local_psk' credential.pk as send_url %}{% endif %}
+  {% include "credentials/user_key_editor.html" with key_form_url=edit_url|add:"#wifi-psk" field_id=identity.pk %}
+{% endif %}
+</div>
+{% if show_psk_editor %}
+<div class="user-editor-removal">
+  <a class="button secondary sync-destructive" href="{% url 'local_user_delete' identity.pk %}">Delete user</a>
+</div>
 {% endif %}
 {% endblock %}
