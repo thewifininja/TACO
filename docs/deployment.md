@@ -1,6 +1,7 @@
 # Deploy TACO with Docker Compose
 
 - [Install a tagged image](#install-a-tagged-image)
+- [Start a Docker Desktop sandbox](#start-a-docker-desktop-sandbox)
 - [Configure the host and HTTPS](#configure-the-host-and-https)
 - [Configure operators and SMTP](#settings-and-operator-accounts)
 - [Connect Google Workspace](#connect-google-workspace)
@@ -31,6 +32,24 @@ For a private image, sign in to `ghcr.io` with package-read access before pullin
 Open [TACO on localhost](https://localhost:8000) on the deployment host and trust the generated `secrets/tls.crt` certificate before entering credentials. Create the first administrator while the app uses direct HTTPS and the default loopback binding. Successful setup signs you in and closes the bootstrap screen permanently for that database.
 
 In **Remote User Sources**, select the sample source and run **Sync directory**. **View synced users** should show five sample identities. Keep the live integrations in preview mode while you verify setup.
+
+## Start a Docker Desktop sandbox
+
+Start Docker Desktop and run these commands from a shell using its Docker context. The separate checkout, Compose project name, and localhost port keep this sandbox independent of a TACO deployment on port 8000. This starts the prebuilt GHCR release with a fresh PostgreSQL volume and the sample directory.
+
+```sh
+git clone --depth 1 --branch v0.1.0-rc.1 https://github.com/thewifininja/TACO.git taco-desktop
+cd taco-desktop
+sed -e 's|^TACO_IMAGE=.*|TACO_IMAGE=ghcr.io/thewifininja/taco:v0.1.0-rc.1|' -e 's|^TACO_PORT=.*|TACO_PORT=8001|' .env.example > .env
+printf '\nCOMPOSE_PROJECT_NAME=taco-desktop\n' >> .env
+./scripts/init-secrets.sh
+docker compose pull db web
+docker compose up -d --no-build --wait
+```
+
+Open [TACO on port 8001](https://localhost:8001) from the Docker Desktop host. Trust the sandbox certificate before completing the first administrator setup. Docker Desktop groups the six services under **Containers → taco-desktop**. Use `docker compose stop` to stop the sandbox and retain its data.
+
+The published release candidate targets `linux/amd64`. On an ARM host with emulation available, set `DOCKER_DEFAULT_PLATFORM=linux/amd64` for the pull and startup commands. For code changes, use the Docker Desktop context with the [source build workflow](#build-from-source-for-development).
 
 ## Configure the host and HTTPS
 
@@ -370,3 +389,16 @@ docker compose -p taco-recovery ps -a
 ```
 
 Use the recovery hostname and matching certificate settings for the web check. Verify sign-in, directory state, policy mappings, and that a dummy or designated recovery key decrypts with the restored secret. If restoring production, review or cancel pending deliveries and alerts, compare saved placements with a live read-only preview, and verify enabled automation settings before starting the workers. Start the normal project only after checking the restored state and removing any isolated verification instance from the production route.
+
+## Mirror releases to Docker Hub
+
+Create the public repository `thewifininja/taco` in Docker Hub for search visibility. Create a Docker Hub token with repository write access and store it as the GitHub Actions repository secret `DOCKERHUB_TOKEN`. Tagged releases with that secret publish the built image to GHCR and mirror that tag to Docker Hub. Keep the token out of source files and chat. [Docker Hub repository setup](https://docs.docker.com/docker-hub/repos/create/) · [GitHub Actions credentials](https://docs.docker.com/build/ci/github-actions/)
+
+For an already-published release, log in to Docker Hub with your token at the Docker password prompt, then copy the existing image using the same tag.
+
+```sh
+docker login --username thewifininja
+docker pull ghcr.io/thewifininja/taco:v0.1.0-rc.1
+docker tag ghcr.io/thewifininja/taco:v0.1.0-rc.1 thewifininja/taco:v0.1.0-rc.1
+docker push thewifininja/taco:v0.1.0-rc.1
+```

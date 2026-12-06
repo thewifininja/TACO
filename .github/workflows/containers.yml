@@ -92,3 +92,16 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.version=$GITHUB_REF_NAME" -t "$image" .
           docker push "$image"
+      - name: Mirror the tagged image to Docker Hub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z "$DOCKERHUB_TOKEN" ]]; then
+            echo 'Docker Hub publishing is disabled until DOCKERHUB_TOKEN is configured.'
+            exit 0
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          mirror="docker.io/thewifininja/taco:$GITHUB_REF_NAME"
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username thewifininja --password-stdin
+          docker tag "$image" "$mirror"
+          docker push "$mirror"
