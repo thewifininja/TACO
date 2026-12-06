@@ -152,6 +152,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Aligned Dashboard, Remote User Sources, and Infrastructure with Local Users. | Checked review links, source selection and filters, and FortiGate actions with disposable data in Chrome at five widths from 320 to 1440 pixels. |
 | 2026-12-06 | Made sync times visible in the source list and corrected the desktop Menu button. | Checked the 820-pixel breakpoint and desktop sidebar in Chrome. Confirmed failed runs preserve the last successful sync displayed in the source list. |
 | 2026-12-06 | Added approved bulk Wi-Fi key regeneration for local and remote users. | Verified mobile preview and immediate local execution, and a one-off scheduled run for 51 filtered remote users using Chrome, PostgreSQL, and the directory worker. Tests covered stale revisions, revoked access for scoped operators, cancellation, and queued FortiGate previews. |
+| 2026-12-06 | Added a per-run passphrase format to bulk regeneration approval. | Verified an immediate local job with a custom digits-only length and a scheduled remote job using four underscore-separated words through Chrome and the PostgreSQL worker. |
 
 ## Workstation development
 

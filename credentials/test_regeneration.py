@@ -107,6 +107,20 @@ class RegenerationTests(TestCase):
         self.assertEqual(LocalPsk.objects.get(identity=first).revision, 1)
         self.assertEqual(psk.decrypt_local(LocalPsk.objects.get(identity=second)), "updated-before-run")
 
+    def test_local_approval_can_override_the_preview_character_settings(self):
+        user = self.local_key("eligible")
+        job = self.local_preview(user)
+        url = reverse("psk_regeneration_job", args=[job.pk])
+        response = self.client.post(url, {
+            "action": "run", "confirm": "on", "generation_mode": "custom",
+            "replacement-generation_style": "characters", "replacement-minimum": 16,
+            "replacement-maximum": 16, "replacement-character_sets": ["digits"],
+        })
+        self.assertRedirects(response, url)
+        self.assertTrue(regeneration.process_one())
+        self.assertRegex(psk.decrypt_local(LocalPsk.objects.get(identity=user)), r"^[0-9]{16}$")
+        self.assertContains(self.client.get(url), "16 characters")
+
     def test_remote_filters_and_new_equivalent_snapshot_keep_the_same_identity(self):
         source = DirectoryConnection.objects.create(name="Workspace")
         key = self.remote_key(source, "selected")
@@ -153,3 +167,29 @@ class RegenerationTests(TestCase):
         self.assertEqual(RemotePsk.objects.get(pk=key.pk).revision, 1)
         job.refresh_from_db()
         self.assertEqual(job.status, PskRegeneration.Status.BLOCKED)
+
+    def test_scheduled_remote_job_uses_approved_words_even_if_source_defaults_change(self):
+        source = DirectoryConnection.objects.create(name="Workspace")
+        key = self.remote_key(source, "selected")
+        self.client.post(reverse("preview_remote_regeneration"), {"keys": [key.pk]})
+        job = PskRegeneration.objects.get()
+        url = reverse("psk_regeneration_job", args=[job.pk])
+        data = {
+            "action": "schedule", "confirm": "on", "generation_mode": "custom",
+            "run_at_iso": (timezone.now() + timedelta(days=1)).isoformat(),
+            "replacement-generation_style": "words", "replacement-word_count": 4,
+            "replacement-separator": "underscore",
+        }
+        self.assertContains(
+            self.client.post(url, {**data, "replacement-word_count": 9}), "less than or equal to 8",
+        )
+        job.refresh_from_db()
+        self.assertEqual(job.status, PskRegeneration.Status.DRAFT)
+        self.assertRedirects(self.client.post(url, data), url)
+        self.assertContains(self.client.get(url), "4 common words")
+        DirectoryConnection.objects.filter(pk=source.pk).update(psk_generation_settings={"minimum": 16})
+        self.assertFalse(regeneration.process_one())
+        PskRegeneration.objects.filter(pk=job.pk).update(run_at=timezone.now())
+        self.assertTrue(regeneration.process_one())
+        key.refresh_from_db()
+        self.assertRegex(remote_psk.decrypt(key), r"^[a-z]+(?:_[a-z]+){3}$")

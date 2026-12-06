@@ -82,9 +82,7 @@ def remote_selection(key_ids, *, lock=False):
                 targets.append(row(key, identity, identity.email, source=source.name))
         if identities:
             generator = PskGenerationSettingsForm.from_saved(source.psk_generation_settings)
-            if not generator.is_valid():
-                raise RegenerationError("Review the source's Wi-Fi key generation settings before continuing.")
-            rules[source.source] = generator.cleaned_data
+            rules[source.source] = generator.cleaned_data if generator.is_valid() else None
     return targets, rules, credentials
 
 
@@ -129,6 +127,7 @@ def replacement(generator, existing):
 def apply(job, operator):
     plan = job.plan
     is_local = job.kind == PskRegeneration.Kind.LOCAL
+    override = plan.get("generation_override")
     if is_local:
         targets, skipped, credentials = local_selection(plan["users"], lock=True)
         rules = {"local": plan["rules"]}
@@ -136,14 +135,20 @@ def apply(job, operator):
             raise RegenerationError("The selected users changed. Create and approve a new preview.")
     else:
         targets, rules, credentials = remote_selection([item["key"] for item in plan["targets"]], lock=True)
-        if rules != plan["rules"]:
+        if override is None and rules != plan["rules"]:
             raise RegenerationError("A source or its generation settings changed. Create and approve a new preview.")
     if targets != plan["targets"]:
         raise RegenerationError("A selected user or key changed. Create and approve a new preview.")
 
-    generators = {source: PskGenerationSettingsForm.from_saved(data) for source, data in rules.items()}
+    generation_settings = {"override": override} if override is not None else rules
+    if any(data is None for data in generation_settings.values()):
+        raise RegenerationError("A source’s generation settings need review. Create and approve a new preview.")
+    generators = {
+        source: PskGenerationSettingsForm.from_saved(data) for source, data in generation_settings.items()
+    }
     if any(not generator.is_valid() for generator in generators.values()):
         raise RegenerationError("The generation settings are invalid. Create and approve a new preview.")
+    custom_generator = generators.get("override")
 
     key = psk.load_key()
     psk.current_key_fingerprint(key)
@@ -155,11 +160,13 @@ def apply(job, operator):
     for batch in batched(credentials, 500):
         for credential in batch:
             if is_local:
-                plaintext = replacement(generators["local"], psk.decrypt_local(credential, cipher=cipher))
+                generator = custom_generator or generators["local"]
+                plaintext = replacement(generator, psk.decrypt_local(credential, cipher=cipher))
                 credential.ciphertext = psk.encrypt_local(cipher, credential.identity_id, plaintext)
             else:
                 source = credential.connection_id
-                plaintext = replacement(generators[source.hex], remote_psk.decrypt(credential, cipher=cipher))
+                generator = custom_generator or generators[source.hex]
+                plaintext = replacement(generator, remote_psk.decrypt(credential, cipher=cipher))
                 credential.ciphertext = remote_psk.encrypt(cipher, source, credential.external_id, plaintext)
                 remote_ids.setdefault(source, []).append(credential.external_id)
             credential.revision += 1

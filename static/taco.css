@@ -389,6 +389,9 @@ input.revealed-psk { font: 650 1rem/1.5 var(--mono); }
 .generation-style legend { padding: 0; margin-bottom: .38rem; font-size: .83rem; font-weight: 640; }
 .generation-options:has(input[value="words"]:checked) .generation-characters,
 .generation-options:not(:has(input[value="words"]:checked)) .generation-words { display: none; }
+.regeneration-format { margin-top: 0; }
+.regeneration-format:not(:has(option[value="custom"]:checked)) .regeneration-custom-format,
+.regeneration-format:has(option[value="custom"]:checked) .regeneration-saved-format { display: none; }
 
 .main:has(.viewport-list) {
   display: flex;

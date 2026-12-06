@@ -17,11 +17,16 @@ from accounts.operators import require_administrator
 from directory import local_bulk
 
 from . import regeneration
-from .forms import PskGenerationSettingsForm
+from .forms import CHARACTER_SETS, SEPARATORS, PskGenerationSettingsForm
 from .models import PskRegeneration
 
 
 class ApprovalForm(forms.Form):
+    generation_mode = forms.ChoiceField(
+        label="Generation settings",
+        choices=[("saved", "Use existing settings"), ("custom", "Customize for this run")],
+        initial="saved", required=False,
+    )
     confirm = forms.BooleanField(label="I approve replacing the keys in this preview")
     run_at = forms.CharField(
         label="Run at", required=False, max_length=32,
@@ -109,16 +114,27 @@ def job(request, pk):
             elif action in {"run", "schedule"} and current.status == PskRegeneration.Status.DRAFT:
                 if current.created_by_id != request.user.pk:
                     raise PermissionDenied
-                if form.is_valid():
+                custom = request.POST.get("generation_mode") == "custom"
+                generator = override_form(current, request.POST if custom else None)
+                valid_approval = form.is_valid()
+                valid_format = not custom or generator.is_valid()
+                if not custom and current.kind == PskRegeneration.Kind.REMOTE and None in current.plan["rules"].values():
+                    form.add_error("generation_mode", "Choose a custom format or review the source’s saved settings.")
+                    valid_approval = False
+                if valid_approval and valid_format:
                     now = timezone.now()
                     current.status = PskRegeneration.Status.PENDING
                     current.approved_at = now
                     current.run_at = form.cleaned_data["run_at"] if action == "schedule" else now
-                    current.save(update_fields=["status", "approved_at", "run_at"])
+                    fields = ["status", "approved_at", "run_at"]
+                    if custom:
+                        current.plan["generation_override"] = generator.cleaned_data
+                        fields.append("plan")
+                    current.save(update_fields=fields)
                     event = "Bulk Wi-Fi key regeneration scheduled" if action == "schedule" else "Bulk Wi-Fi key regeneration approved"
                     regeneration.audit(current, event, operator=request.user)
                 else:
-                    return render_job(request, current, form)
+                    return render_job(request, current, form, generator=generator)
         return redirect("psk_regeneration_job", pk=pk)
     current = get_object_or_404(PskRegeneration, pk=pk)
     if current.status == PskRegeneration.Status.DRAFT and current.created_by_id != request.user.pk:
@@ -126,10 +142,34 @@ def job(request, pk):
     return render_job(request, current, form)
 
 
-def render_job(request, job, form):
+def saved_format(job):
+    if job.kind == PskRegeneration.Kind.LOCAL:
+        return job.plan["rules"]
+    rules = list(job.plan["rules"].values())
+    return rules[0] if len(rules) == 1 else None
+
+
+def override_form(job, data=None):
+    return PskGenerationSettingsForm(data, initial=saved_format(job), prefix="replacement")
+
+
+def format_summary(settings):
+    if settings["generation_style"] == "words":
+        return f'{settings["word_count"]} common words · {SEPARATORS[settings["separator"]][0]}'
+    minimum, maximum = settings["minimum"], settings["maximum"]
+    length = str(minimum) if minimum == maximum else f"{minimum}–{maximum}"
+    sets = ", ".join(CHARACTER_SETS[key][0] for key in settings["character_sets"])
+    return f"{length} characters · {sets}"
+
+
+def render_job(request, job, form, *, generator=None):
     targets = job.plan["targets"]
     skipped = job.plan["skipped"]
+    custom = job.plan.get("generation_override")
+    saved = saved_format(job)
     return render(request, "credentials/regeneration_job.html", {
         "job": job, "form": form, "target_count": len(targets), "skipped_count": len(skipped),
         "page": Paginator(targets + skipped, 50).get_page(request.GET.get("page")),
+        "generate_form": generator if generator is not None else override_form(job),
+        "generation_summary": format_summary(custom or saved) if custom or saved else "Each source’s saved settings",
     })
