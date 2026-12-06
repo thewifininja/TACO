@@ -245,6 +245,14 @@ As a TACO administrator, open **Remote Users** and select **Generate missing PSK
 
 The token is encrypted in PostgreSQL with `secrets/fortigate_key`. Back up the key separately. For an upgrade, run `./scripts/init-secrets.sh` before starting Compose. Use a FortiGate REST API administrator scoped to the intended VDOM and the minimum permissions for your workflow. [FortiGate API administrator guidance](https://docs.fortinet.com/document/fortigate/7.4.2/administration-guide/940602/using-apis)
 
+### Delete a local user or remote user source
+
+System administrators can open an existing record and choose **Delete user** in Local Users or **Delete source** under **Remote User Sources → Edit connection**. The confirmation screen lists what TACO will remove or what prevents deletion.
+
+Deleting a local user removes their group memberships, stored Wi-Fi key, and key history. Deleting a named remote source also removes its connection settings, queued sync, imported directory data, mapped groups, and source sync history. Activity records the deletion. The external directory and FortiGate receive no changes from either action.
+
+TACO blocks deletion while it still tracks a FortiGate placement. A running sync, deployment policy mapping, or retained FortiGate removal or first-delivery record can also block source deletion. Disable a linked source to pause future syncs while reviewing its dependencies. The local user editor currently has no action to retire an existing FortiGate placement.
+
 ### Reopen a saved deployment policy
 
 In **Infrastructure**, choose **Deployment policies** for a FortiGate. The list shows policies for its selected profile. To test room for new keys, open the **Capacity planning** link and load a saved policy; enter a hypothetical new-key count to test capacity. **Edit** changes the saved policy. Changing preview inputs applies only to that preview. If a fresh scan no longer returns an approved MPSK group, review the saved policy before previewing again.

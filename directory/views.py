@@ -26,6 +26,7 @@ from taco.list_forms import OperatorListFilter
 from taco.schedule_forms import IntervalForm
 from taco.views import require_operator
 
+from . import deletion
 from .connection_forms import GoogleConnectionForm, SampleConnectionForm
 from .connection_key import seal
 from .connections import invalidate_active_syncs
@@ -419,3 +420,20 @@ def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOG
         "generate_form": generation_form,
         "cancel_url": source_url("directory", instance),
     })
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def delete_connection(request, pk):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    return deletion.confirm(
+        request, queryset=DirectoryConnection.objects.defer("encrypted_key"), pk=pk,
+        label="remote user source", subject="name",
+        description=("This permanently removes this source, its sync history, imported users, mapped groups, "
+                     "and stored Wi-Fi keys from TACO. Your external directory is unaffected."),
+        edit_route="directory_connection_edit", destination="directory", blockers=deletion.source_blockers,
+        delete=deletion.delete_source,
+    )

@@ -6,6 +6,7 @@
     <h1>{% if connection %}Edit connection{% elif sample %}Add sample source{% else %}Add Google Workspace{% endif %}</h1>
     <p class="muted">{% if sample %}Use sample users, groups, and OUs to test mappings without connecting a tenant.{% else %}Read-only sync of users, groups, and organizational units.{% endif %}</p>
   </div>
+  {% if connection %}<a class="button secondary sync-destructive" href="{% url 'directory_connection_delete' connection.pk %}">Delete source</a>{% endif %}
 </header>
 <div class="connection-layout">
   <form class="card editor stack" method="post" enctype="multipart/form-data">

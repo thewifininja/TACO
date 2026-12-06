@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Delete {{ label }} · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Delete {{ label }}</h1><p class="muted">{{ name }}</p></div>
+</header>
+<form class="card editor stack" method="post">
+  {% csrf_token %}
+  {% if issues %}
+    <ul class="notice" role="alert">{% for issue in issues %}<li>{{ issue }}</li>{% endfor %}</ul>
+  {% else %}
+    <p>{{ description }}</p>
+  {% endif %}
+  <div class="actions">
+    {% if not issues %}<button class="button secondary sync-destructive" type="submit">Delete {{ label }}</button>{% endif %}
+    <a class="button secondary" href="{{ cancel_url }}">{% if issues %}Back to settings{% else %}Cancel{% endif %}</a>
+  </div>
+</form>
+{% endblock %}

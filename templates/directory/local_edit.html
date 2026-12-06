@@ -4,7 +4,10 @@
 {% block content %}
 <header class="page-heading">
   <div><h1>{{ title }}</h1>{% if identity %}<p class="muted">{{ identity.username }}</p>{% endif %}</div>
-  {% if show_psk_editor %}<a class="button secondary" href="#wifi-psk">Wi-Fi PSK</a>{% endif %}
+  {% if show_psk_editor %}<div class="actions">
+    <a class="button secondary" href="#wifi-psk">Wi-Fi PSK</a>
+    <a class="button secondary sync-destructive" href="{% url 'local_user_delete' identity.pk %}">Delete user</a>
+  </div>{% endif %}
 </header>
 <form class="card editor stack" method="post" action="{% if identity %}{% url 'local_user_edit' identity.pk %}{% else %}{% url 'local_user_new' %}{% endif %}">
   {% csrf_token %}

@@ -18,7 +18,7 @@ from credentials.models import LocalPsk, PskEvent
 from infrastructure.preview_events import active_policies, queue_profiles
 from taco.views import require_operator
 
-from . import local_bulk
+from . import deletion, local_bulk
 from .local_forms import LocalIdentityForm, LocalPreviewForm, LocalUsersFilter
 from .models import LocalGroup, LocalIdentity
 from .policy import evaluate_local
@@ -202,11 +202,13 @@ def edit_user_psk(request, identity, action, *, legacy):
 @never_cache
 @sensitive_post_parameters("manual-key")
 @require_http_methods(["GET", "HEAD", "POST"])
+@transaction.atomic
 def local_user_edit(request, pk=None, *, psk_only=False):
     require_operator(request)
-    identity = get_object_or_404(LocalIdentity, pk=pk) if pk is not None else None
-    psk_enabled = identity is not None and identity.enabled
     posted = request.method == "POST"
+    identities = LocalIdentity.objects.select_for_update() if posted else LocalIdentity.objects.all()
+    identity = get_object_or_404(identities, pk=pk) if pk is not None else None
+    psk_enabled = identity is not None and identity.enabled
     action = request.POST.get("action", "" if psk_only else None) if posted else None
     if (psk_only or action is not None) and (identity is None or not request.user.is_superuser):
         raise PermissionDenied
@@ -281,6 +283,21 @@ def local_user_edit(request, pk=None, *, psk_only=False):
         "manual_key_form": manual_key_form,
         "psk_mode": mode,
     })
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def local_user_delete(request, pk):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    return deletion.confirm(
+        request, queryset=LocalIdentity.objects.all(), pk=pk, label="local user", subject="username",
+        description="This permanently removes the user, their group memberships, and their stored Wi-Fi key from TACO.",
+        edit_route="local_user_edit", destination="local_users", blockers=deletion.local_blockers,
+        delete=deletion.delete_local,
+    )
 
 
 @login_required
