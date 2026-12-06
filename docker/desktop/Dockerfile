@@ -1,7 +1,8 @@
 FROM --platform=$BUILDPLATFORM postgres:17-bookworm AS configuration
-ARG TACO_APP_IMAGE=ghcr.io/thewifininja/taco:v0.1.0-rc.1
+ARG TACO_APP_IMAGE
 COPY docker/desktop/compose.yaml /compose.yaml
-RUN sed -i "s|ghcr.io/thewifininja/taco:v0.1.0-rc.1|$TACO_APP_IMAGE|" /compose.yaml
+RUN test -n "$TACO_APP_IMAGE" \
+    && sed -i "s|image: taco:desktop-build$|image: $TACO_APP_IMAGE|" /compose.yaml
 
 FROM postgres:17-bookworm
 ARG TACO_ICON_URL=https://raw.githubusercontent.com/thewifininja/TACO/refs/heads/codex/fortigate-key-ownership/docker/desktop/icon.svg

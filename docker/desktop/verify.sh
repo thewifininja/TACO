@@ -32,6 +32,7 @@ start() {
 }
 
 start
+test "$(compose exec -T web uname -m)" = "$(docker info --format '{{.Architecture}}')"
 curl --fail --silent --show-error --location --cacert "$temp/tls.crt" \
     "https://localhost:$TACO_EXTENSION_PORT/sign-in/" > "$temp/setup.html"
 grep -q 'Create an administrator' "$temp/setup.html"

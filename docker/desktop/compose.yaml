@@ -1,6 +1,5 @@
 x-application: &application
-  image: ghcr.io/thewifininja/taco:v0.1.0-rc.1
-  platform: linux/amd64
+  image: taco:desktop-build
   init: true
   environment:
     TACO_TLS_MODE: direct

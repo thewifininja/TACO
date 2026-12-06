@@ -145,6 +145,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-05 | Documented the Docker Desktop sandbox and prepared Docker Hub mirroring. | Verified anonymous GHCR access and started the public release on the Docker Desktop engine with disposable PostgreSQL data. Migrations, all three workers, HTTPS health, and the bootstrap screen worked. The release workflow can mirror tagged builds to `thewifininja/taco` once the public repository and token are configured. |
 | 2026-12-05 | Added a one-command Docker Desktop launcher with persistent storage. | Verified HTTPS startup, a test account and keys surviving container recreation, and rejection when reopening the volume from a different setup folder. |
 | 2026-12-05 | Published a Docker Desktop extension with automatic builds on development pushes. | Verified Docker Hub publication, first-run HTTPS, key decryption after container recreation, rejection when the key volume is missing, and retention of an account across a Docker Desktop extension update. Docker Desktop adds a restart policy unless the one-time init and migration services declare one. Use Update to retain volumes, and back up both volumes before uninstalling. |
+| 2026-12-05 | Added native AMD64 and ARM64 Docker builds. | The Desktop and tagged release workflows test each architecture on its own runner before publishing shared tags. Docker Desktop selects the app image matching the host. |
 
 ## Workstation development
 

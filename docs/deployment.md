@@ -38,6 +38,8 @@ In **Remote User Sources**, select the sample source and run **Sync directory**.
 
 The TACO extension starts PostgreSQL, TACO, and its background workers. Enable **Docker Extensions** in Docker Desktop settings, open the TACO installer shared by the project, and choose **Install**. Select **TACO** in the Docker Desktop sidebar and click **Open TACO**. Accept the local HTTPS certificate for [localhost:8043](https://localhost:8043) and create the first administrator.
 
+The same installer selects the native app image on x86-64 and ARM64, including Apple Silicon. GitHub Actions builds and runs the installation checks on both architectures before publishing a new Desktop build.
+
 The extension creates two named Docker volumes, `taco-desktop-extension-postgres` for the database and `taco-desktop-extension-keys` for encryption keys and the local certificate. Container recreation and extension updates reuse these volumes. Use **Update** to move to a new version. Back up both volumes before choosing **Uninstall**, which removed both volumes in the Docker Desktop test. The extension starts a fresh database with its own volumes if you have already used the separate Compose launcher.
 
 The [Docker Desktop extension workflow](../.github/workflows/desktop-extension.yml) tests builds on pull requests and publishes versioned updates from `main` and the current development branch. It stores the versioned app image in GHCR and the installable package in the public `thewifininja/taco-desktop` Docker Hub repository. Publishing requires the `DOCKERHUB_TOKEN` GitHub Actions secret with Docker Hub write access.
@@ -402,9 +404,9 @@ Use the recovery hostname and matching certificate settings for the web check. V
 
 ## Mirror releases to Docker Hub
 
-Create the public repository `thewifininja/taco` in Docker Hub for search visibility. Create a Docker Hub token with repository write access and store it as the GitHub Actions repository secret `DOCKERHUB_TOKEN`. Tagged releases with that secret publish the built image to GHCR and mirror that tag to Docker Hub. Keep the token out of source files and chat. [Docker Hub repository setup](https://docs.docker.com/docker-hub/repos/create/) · [GitHub Actions credentials](https://docs.docker.com/build/ci/github-actions/)
+Create the public repository `thewifininja/taco` in Docker Hub for search visibility. Create a Docker Hub token with repository write access and store it as the GitHub Actions repository secret `DOCKERHUB_TOKEN`. The tagged release workflow publishes one tag for both AMD64 and ARM64 to GHCR and mirrors it to Docker Hub when the secret is configured. Keep the token out of source files and chat. [Docker Hub repository setup](https://docs.docker.com/docker-hub/repos/create/) · [GitHub Actions credentials](https://docs.docker.com/build/ci/github-actions/)
 
-For an already-published release, log in to Docker Hub with your token at the Docker password prompt, then copy the existing image using the same tag.
+To mirror the original single-architecture release candidate manually, log in to Docker Hub with your token at the Docker password prompt, then copy the image using the same tag.
 
 ```sh
 docker login --username thewifininja
