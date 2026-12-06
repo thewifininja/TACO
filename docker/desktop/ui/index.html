@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TACO</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+    body { margin: 0; background: Canvas; color: CanvasText; }
+    main { max-width: 34rem; padding: clamp(1.25rem, 5vw, 3rem); }
+    h1 { margin: 0 0 .75rem; font-size: 1.875rem; }
+    p { line-height: 1.55; margin: 0 0 1rem; }
+    a { display: inline-block; border-radius: .4rem; padding: .6rem 1rem; background: #ffa66b; color: #382218; font-weight: 650; text-decoration: none; }
+    a:focus-visible { outline: 2px solid CanvasText; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>TACO</h1>
+    <p>Open TACO to create your first administrator or sign in. Your database and encryption keys are stored in Docker volumes automatically.</p>
+    <p>Your browser may ask you to trust TACO’s local HTTPS certificate.</p>
+    <a id="open-taco" href="https://localhost:8043" target="_blank" rel="noopener">Open TACO</a>
+  </main>
+  <script src="open-taco.js"></script>
+</body>
+</html>

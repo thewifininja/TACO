@@ -1,6 +1,7 @@
 # Deploy TACO with Docker Compose
 
 - [Install a tagged image](#install-a-tagged-image)
+- [Install from Docker Desktop](#install-from-docker-desktop)
 - [Start a Docker Desktop sandbox](#start-a-docker-desktop-sandbox)
 - [Configure the host and HTTPS](#configure-the-host-and-https)
 - [Configure operators and SMTP](#settings-and-operator-accounts)
@@ -32,6 +33,14 @@ For a private image, sign in to `ghcr.io` with package-read access before pullin
 Open [TACO on localhost](https://localhost:8000) on the deployment host and trust the generated `secrets/tls.crt` certificate before entering credentials. Create the first administrator while the app uses direct HTTPS and the default loopback binding. Successful setup signs you in and closes the bootstrap screen permanently for that database.
 
 In **Remote User Sources**, select the sample source and run **Sync directory**. **View synced users** should show five sample identities. Keep the live integrations in preview mode while you verify setup.
+
+## Install from Docker Desktop
+
+The TACO extension starts PostgreSQL, TACO, and its background workers. Enable **Docker Extensions** in Docker Desktop settings, open the TACO installer shared by the project, and choose **Install**. Select **TACO** in the Docker Desktop sidebar and click **Open TACO**. Accept the local HTTPS certificate for [localhost:8043](https://localhost:8043) and create the first administrator.
+
+The extension creates two named Docker volumes, `taco-desktop-extension-postgres` for the database and `taco-desktop-extension-keys` for encryption keys and the local certificate. Keep both volumes together when backing up or restoring the installation. Container recreation and extension updates reuse them. The extension starts a fresh database with its own volumes if you have already used the separate Compose launcher.
+
+The [Docker Desktop extension workflow](../.github/workflows/desktop-extension.yml) tests builds on pull requests and publishes versioned updates from `main` and the current development branch. It stores the versioned app image in GHCR and the installable package in the public `thewifininja/taco-desktop` Docker Hub repository. Publishing requires the `DOCKERHUB_TOKEN` GitHub Actions secret with Docker Hub write access. Use Docker Desktop’s **Extensions → Manage → Share** on a published version to create its install link. A shared link lets users install or update from Docker Desktop. Marketplace search and update notifications become available after Docker accepts a Marketplace submission. [Docker extension sharing](https://docs.docker.com/extensions/extensions-sdk/extensions/share/) · [Marketplace publication](https://docs.docker.com/extensions/extensions-sdk/extensions/publish/)
 
 ## Start a Docker Desktop sandbox
 
