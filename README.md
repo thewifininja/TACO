@@ -1,5 +1,7 @@
 # TACO
 
+<a href="https://open.docker.com/extensions/marketplace?extensionId=thewifininja/taco-desktop&amp;tag=latest"><img src="https://img.shields.io/badge/Install%20in%20Docker%20Desktop-0B57D0?style=for-the-badge&amp;logo=docker&amp;logoColor=white" width="320" alt="Install in Docker Desktop"></a>
+
 Trusted Access and Credential Orchestration is a self-hosted project for turning identity policy into managed network access. Google Workspace is the first directory integration. WPA2 multiple pre-shared keys (MPSKs) on FortiGate are the first planned network workflow.
 
 The pilot provides a custom operator interface for directory sync and previews for group and OU membership mappings. The Local Users screen manages identities and group memberships directly and lets administrators generate and reveal Wi-Fi PSKs. External sync starts with mock data. Add named Google Workspace connections from Remote User Sources for read-only sync, or use a named sample connection to test remote group mappings. Infrastructure includes a FortiGate placement preview and read-only inventory discovery.
