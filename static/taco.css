@@ -103,6 +103,7 @@ nav a[aria-current="page"] {
   width: 100%;
   border-top: 1px solid var(--line);
 }
+.menu-toggle { display: none; }
 .account-name { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
 
 .shell { width: min(100%, 79rem); margin-inline: auto; }
@@ -212,9 +213,11 @@ td { line-height: 1.48; }
 .guest .empty, .login { width: min(100%, 30rem); margin-inline: auto; }
 .login { padding: clamp(1.35rem, 5vw, 2.2rem); box-shadow: 0 1.2rem 3.5rem #0004; }
 .login h1 { font-size: clamp(2.1rem, 5vw, 3rem); }
+.login > .button { width: 100%; margin-top: .7rem; }
 .stack { display: grid; gap: .9rem; margin-top: 1.35rem; }
 .stack .button { margin-top: .35rem; }
 label { display: block; margin-bottom: .38rem; font-size: .83rem; font-weight: 640; }
+.helptext { color: var(--muted); font-size: .81rem; line-height: 1.45; }
 input:not([type=checkbox], [type=radio], [type=hidden]), select {
   width: 100%;
   min-height: 2.6rem;
@@ -246,8 +249,11 @@ input:not([type=checkbox], [type=radio], [type=hidden]), select {
   }
   .workspace nav { display: flex; order: 2; margin-top: .1rem; }
   .workspace .settings-nav { order: 3; padding-top: .35rem; border-top: 1px solid var(--line); }
+  .menu-toggle:not([hidden]) { display: inline-flex; margin-left: auto; }
+  .menu-toggle:not([hidden])[aria-expanded="false"] ~ nav { display: none; }
   .settings-nav + .sign-out { margin-top: 0; }
   .sign-out { display: flex; align-items: center; width: auto; margin: 0 0 0 auto; border: 0; padding: 0; }
+  .menu-toggle:not([hidden]) ~ .sign-out { margin-left: 0; }
   .subtle { width: auto; }
   .rule-grid { grid-template-columns: 1fr; }
 }
@@ -284,6 +290,30 @@ input:not([type=checkbox], [type=radio], [type=hidden]), select {
 .group-options legend { padding-inline: .25rem; font-size: .83rem; font-weight: 640; }
 .group-options label { display: flex; align-items: center; gap: .4rem; }
 .group-options input { accent-color: var(--accent); }
+.backup-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  max-width: 58rem;
+}
+.backup-actions .editor { align-content: start; max-width: none; }
+.backup-destination-editor > summary { cursor: pointer; color: var(--accent); font-weight: 650; }
+.backup-connection-fields { display: grid; gap: .85rem; grid-template-columns: minmax(0, 1fr) minmax(0, 8rem); }
+.backup-account-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.form-field .helptext { margin-top: .32rem; }
+.backup-destination-form > .button { justify-self: start; }
+.backup-sftp { display: grid; gap: .55rem; padding: .65rem .8rem .8rem; }
+.backup-sftp label.check { margin: 0; }
+.backup-sftp .check input { margin: 0; width: 1rem; height: 1rem; flex: none; }
+.backup-destination-form:not(:has(option[value=sftp]:checked)) .backup-sftp,
+.backup-sftp:has(input[name=skip_host_key]:checked) .backup-host-key,
+.backup-sftp:not(:has(input[name=skip_host_key]:checked)) .backup-security-note,
+.backup-destination-form:not(:has(option[value=smb]:checked)) .backup-smb-note,
+.backup-destination-form:not(:has(option[value=ftp]:checked)) .backup-ftp-note { display: none; }
+@media (max-width: 620px) {
+  .backup-actions { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .backup-account-fields { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 480px) {
   .workspace nav { gap: .15rem; }
   nav a { gap: .28rem; padding-inline: .36rem; font-size: .78rem; }

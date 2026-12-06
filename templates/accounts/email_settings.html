@@ -22,8 +22,8 @@
     {{ field.label_tag }}{{ field }}
     {% endif %}
     {{ field.errors }}
-    {% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="muted">{{ field.help_text }}</p>{% endif %}
-    {% if field.name == "password" and configured %}<p class="muted">Leave blank to keep the saved password for this connection.</p>{% endif %}
+    {% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="helptext">{{ field.help_text }}</p>{% endif %}
+    {% if field.name == "password" and configured %}<p class="helptext">Leave blank to keep the saved password for this connection.</p>{% endif %}
   </div>
   {% endfor %}
   <p class="muted">Test emails use the last saved configuration and go to the listed recipients.</p>

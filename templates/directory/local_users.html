@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}Local users · TACO{% endblock %}
+{% block title %}Local Users · TACO{% endblock %}
 {% block content %}
 <header class="page-heading">
-  <div><h1>Local users</h1><p class="muted">Manage network identities stored in TACO.</p></div>
+  <div><h1>Local Users</h1><p class="muted">Manage network identities stored in TACO.</p></div>
   {% if not request.key_access %}<div class="actions">
     <a class="button secondary" href="{% url 'local_preview' %}">Preview access</a>
     <a class="button primary" href="{% url 'local_user_new' %}">Add user</a>

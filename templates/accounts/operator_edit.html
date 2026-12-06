@@ -13,7 +13,7 @@
   {% if user_form %}
     {{ user_form.non_field_errors }}
     {% for field in user_form %}
-    <div>{{ field.label_tag }}{{ field }}{{ field.errors }}{% if field.help_text %}<div class="muted">{{ field.help_text }}</div>{% endif %}</div>
+    {% include "components/form_field.html" %}
     {% endfor %}
   {% endif %}
   {% if permission_form %}

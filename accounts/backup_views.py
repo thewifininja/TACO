@@ -41,20 +41,18 @@ class ScheduleForm(forms.Form):
 
 class DestinationForm(forms.Form):
     protocol = forms.ChoiceField(choices=BackupDestination.Protocol.choices)
-    host = forms.CharField(label="Server", max_length=253, help_text="Hostname or IP address.")
-    port = forms.IntegerField(required=False, min_value=1, max_value=65535, help_text="Leave blank to use the standard port.")
-    folder = forms.CharField(
-        max_length=255, help_text="Enter an existing folder. For SMB, include the share name, for example Backups/TACO.",
-    )
+    host = forms.CharField(label="Server", max_length=253)
+    port = forms.IntegerField(required=False, min_value=1, max_value=65535, help_text="Default if blank.")
+    folder = forms.CharField(max_length=255, help_text="Use an existing folder.")
     username = forms.CharField(max_length=255)
     password = forms.CharField(max_length=512, strip=False, widget=forms.PasswordInput)
     host_key = forms.CharField(
-        label="SFTP server public host key", max_length=4096, required=False,
-        help_text="For SFTP only. Paste the OpenSSH public host key from your server to verify its identity.",
+        label="Server public key", max_length=4096, required=False,
+        help_text="Paste the server’s OpenSSH public host key.",
     )
     skip_host_key = forms.BooleanField(
         label="Skip SFTP host-key verification", required=False,
-        help_text="For SFTP only. A server impersonating the destination could receive your password.",
+        help_text="A server impersonating this destination could receive your password.",
     )
 
     def clean_host(self):
@@ -123,10 +121,13 @@ def backup_settings(request):
     destination = DestinationForm(
         request.POST if action == "destination" else None,
         initial=initial,
+        auto_id="destination_%s",
+        label_suffix="",
     )
     manual = ManualBackupForm(request.POST if action == "create" else None)
     schedule = ScheduleForm(
         request.POST if action == "schedule" else None, initial={"interval": config.interval_hours if config else 0},
+        auto_id="schedule_%s",
     )
     if manual.is_valid():
         BackupJob.objects.create(

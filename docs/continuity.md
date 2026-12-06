@@ -151,6 +151,7 @@ Carry the removal guard into scheduled reconciliation before enabling unattended
 | 2026-12-06 | Added encrypted portable backups and daily or weekly schedules. | Verified a scheduled export from native PostgreSQL 18 to a configured destination and a browser restore into fresh Docker PostgreSQL 17. The original administrator, Wi-Fi passphrase, and SMTP secret worked after restore. Background work stayed paused. |
 | 2026-12-06 | Added browser-configured on-premises backup destinations. | Verified destination validation, scheduled PostgreSQL uploads, browser downloads, and archive decryption against disposable SFTP, encrypted SMB 3, FTP, and explicit FTPS servers. Configure a real destination and recovery passphrase before enabling a daily schedule. |
 | 2026-12-06 | Added an administrator opt-out for SFTP server identity verification. | Verified that OpenSSH accepted the opt-out workflow and that a mismatched pinned key was still refused. Existing destinations keep their saved host keys. |
+| 2026-12-06 | Rehearsed SFTP disaster recovery and polished the browser interface. | A scheduled backup from a disposable TACO instance matched the archive on OpenSSH. The browser rejected a wrong passphrase and restored into a fresh Docker Compose instance with different installation secrets. Verified administrator sign-in, both Wi-Fi keys, encrypted integration credentials, and pause/resume across a container restart. Reviewed 44 authenticated screens between 320 and 1440 pixels. |
 
 ## Workstation development
 
