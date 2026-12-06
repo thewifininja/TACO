@@ -342,7 +342,7 @@ Native Python, Docker Compose, and Docker Desktop can connect directly to a back
 
 | Protocol | Destination details |
 | --- | --- |
-| SFTP | Enter the server’s OpenSSH public host key from a trusted source, such as the server's `ssh_host_ed25519_key.pub` file. TACO uses password login and verifies the presented host key. |
+| SFTP | TACO uses password login. By default, enter the server’s OpenSSH public host key from a trusted source, such as the server’s `ssh_host_ed25519_key.pub` file. To connect without a key, select **Skip SFTP host-key verification**. The transfer stays encrypted, but a server impersonating the destination could receive the login password. |
 | SMB 3 | Set the folder to the share name and optional subfolder, such as `Backups/TACO`. For a domain account use `DOMAIN\backup-user`. The server must support SMB 3 encryption and NTLM authentication. |
 | FTP over TLS | Uses explicit TLS and verifies the server certificate against the operating system’s trusted roots. Allow the server’s passive data ports from TACO. |
 | FTP | Use for legacy servers on trusted networks. The archive is encrypted by TACO, while the server login and FTP commands travel in cleartext. |

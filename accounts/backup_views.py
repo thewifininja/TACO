@@ -50,7 +50,11 @@ class DestinationForm(forms.Form):
     password = forms.CharField(max_length=512, strip=False, widget=forms.PasswordInput)
     host_key = forms.CharField(
         label="SFTP server public host key", max_length=4096, required=False,
-        help_text="For SFTP only. Paste the OpenSSH public host key from your server.",
+        help_text="For SFTP only. Paste the OpenSSH public host key from your server to verify its identity.",
+    )
+    skip_host_key = forms.BooleanField(
+        label="Skip SFTP host-key verification", required=False,
+        help_text="For SFTP only. A server impersonating the destination could receive your password.",
     )
 
     def clean_host(self):
@@ -79,7 +83,7 @@ class DestinationForm(forms.Form):
             self.add_error("folder", "Enter a folder without parent path segments or control characters.")
         if "folder" in data:
             data["folder"] = folder
-        if protocol == BackupDestination.Protocol.SFTP:
+        if protocol == BackupDestination.Protocol.SFTP and not data.get("skip_host_key"):
             try:
                 key = parse_host_key(data.get("host_key", ""))
             except (ValueError, TypeError, paramiko.SSHException, paramiko.pkey.UnknownKeyType):
@@ -110,11 +114,15 @@ def backup_settings(request):
     config = BackupSettings.objects.select_related("destination").filter(pk=1).first()
     action = request.POST.get("action")
     current = config.destination if config else None
+    initial = None
+    if current:
+        initial = {field: getattr(current, field) for field in (
+            "protocol", "host", "port", "folder", "username", "host_key",
+        )}
+        initial["skip_host_key"] = current.protocol == BackupDestination.Protocol.SFTP and not current.host_key
     destination = DestinationForm(
         request.POST if action == "destination" else None,
-        initial={field: getattr(current, field) for field in (
-            "protocol", "host", "port", "folder", "username", "host_key",
-        )} if current else None,
+        initial=initial,
     )
     manual = ManualBackupForm(request.POST if action == "create" else None)
     schedule = ScheduleForm(
@@ -146,7 +154,10 @@ def backup_settings(request):
                     },
                 )
                 config.save(update_fields=["destination"])
-                record_activity(request.user, "Backup destination saved", "TACO", administrator_only=True)
+                event = "Backup destination saved"
+                if target.protocol == BackupDestination.Protocol.SFTP and not target.host_key:
+                    event = "Backup destination saved without SFTP host-key verification"
+                record_activity(request.user, event, "TACO", administrator_only=True)
             messages.success(request, "Connection tested and backup destination saved.")
             return redirect("backup_settings")
     if request.method == "POST" and action == "disconnect" and current:

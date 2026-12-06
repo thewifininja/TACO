@@ -16,6 +16,9 @@
   <h2>Backup destination</h2>
   {% if config.destination %}
     <p>Active destination <strong>{{ config.destination.host }}</strong> · {{ config.destination.get_protocol_display }} · {{ config.destination.folder }}</p>
+    {% if config.destination.protocol == "sftp" and not config.destination.host_key %}
+      <p class="muted">SFTP host-key verification is off.</p>
+    {% endif %}
   {% elif external_destination %}
     <p>Backups go to the folder configured by your deployment.</p>
   {% else %}

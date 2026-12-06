@@ -104,17 +104,22 @@ class BackupSettingsTests(TestCase):
         self.assertIsNone(config.destination_id)
 
     @patch("accounts.backup_views.test_destination")
-    def test_sftp_requires_host_key_and_keeps_operators_out(self, probe):
+    def test_sftp_requires_host_key_unless_administrator_skips_verification(self, probe):
         settings_url = reverse("backup_settings")
         data = {
             "action": "destination", "protocol": "sftp", "host": "backup-nas", "folder": "/backups",
             "username": "backup", "password": "dummy-server-password",
         }
         self.client.force_login(self.operator)
-        self.assertEqual(self.client.post(settings_url, data).status_code, 403)
+        bypass = {**data, "skip_host_key": "on"}
+        self.assertEqual(self.client.post(settings_url, bypass).status_code, 403)
         self.client.force_login(self.admin)
         self.assertContains(self.client.post(settings_url, data), "Enter a valid OpenSSH public host key")
         probe.assert_not_called()
+        self.assertRedirects(self.client.post(settings_url, bypass), settings_url)
+        self.assertEqual(BackupSettings.objects.get().destination.host_key, "")
+        self.assertEqual(probe.call_args.args[0].host_key, "")
+        self.assertContains(self.client.get(settings_url), "SFTP host-key verification is off.")
 
     def test_destination_schema_is_excluded_from_portable_backups(self):
         tables = portable_tables()

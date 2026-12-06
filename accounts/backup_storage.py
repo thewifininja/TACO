@@ -67,10 +67,13 @@ def connect(destination, password):
     protocol = destination.protocol
     try:
         if protocol == BackupDestination.Protocol.SFTP:
-            key = parse_host_key(destination.host_key)
-            host = destination.host if destination.port == 22 else f"[{destination.host}]:{destination.port}"
             with paramiko.SSHClient() as ssh:
-                ssh.get_host_keys().add(host, key.get_name(), key)
+                if destination.host_key:
+                    key = parse_host_key(destination.host_key)
+                    host = destination.host if destination.port == 22 else f"[{destination.host}]:{destination.port}"
+                    ssh.get_host_keys().add(host, key.get_name(), key)
+                else:
+                    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
                 ssh.connect(
                     destination.host, port=destination.port, username=destination.username, password=password,
                     look_for_keys=False, allow_agent=False, timeout=6, banner_timeout=6, auth_timeout=6,
