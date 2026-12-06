@@ -103,7 +103,7 @@ nav a[aria-current="page"] {
   width: 100%;
   border-top: 1px solid var(--line);
 }
-.menu-toggle { display: none; }
+.topbar .menu-toggle { display: none; }
 .account-name { color: var(--muted); font-size: .82rem; overflow-wrap: anywhere; }
 
 .shell { width: min(100%, 79rem); margin-inline: auto; }
@@ -229,7 +229,7 @@ input:not([type=checkbox], [type=radio], [type=hidden]), select {
   }
   .workspace nav { display: flex; order: 2; margin-top: .1rem; }
   .workspace .settings-nav { order: 3; padding-top: .35rem; border-top: 1px solid var(--line); }
-  .menu-toggle:not([hidden]) { display: inline-flex; margin-left: auto; }
+  .topbar .menu-toggle:not([hidden]) { display: inline-flex; margin-left: auto; }
   .menu-toggle:not([hidden])[aria-expanded="false"] ~ nav { display: none; }
   .settings-nav + .sign-out { margin-top: 0; }
   .sign-out { display: flex; align-items: center; width: auto; margin: 0 0 0 auto; border: 0; padding: 0; }

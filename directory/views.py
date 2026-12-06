@@ -109,9 +109,19 @@ def overview(request):
         connections = connections.filter(enabled=status == "enabled")
         show_deployment = show_deployment and status == "enabled"
     connections = list(connections)
+    visible_sources = [candidate.source for candidate in connections]
+    if show_deployment:
+        visible_sources.append(settings.DIRECTORY_SOURCE)
+    latest_successes = (
+        SyncRun.objects.filter(source__in=visible_sources, status=SyncRun.Status.SUCCEEDED)
+        .order_by().values("source").annotate(latest=Max("pk")).values("latest")
+    )
+    last_success = dict(SyncRun.objects.filter(pk__in=latest_successes).values_list("source", "finished_at"))
     context.update(
         connections=connections, show_deployment=show_deployment,
         source_count=len(connections) + int(show_deployment),
+        source_rows=[(candidate, last_success.get(candidate.source)) for candidate in connections],
+        deployment_last_success=last_success.get(settings.DIRECTORY_SOURCE),
     )
     if not connection and not builtin:
         return render(request, "directory/overview.html", context)

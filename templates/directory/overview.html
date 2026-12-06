@@ -25,6 +25,8 @@
         <th scope="col" aria-label="Source">{% include "components/column_filter.html" with heading="Source" field=filters.name %}</th>
         <th scope="col" aria-label="Provider">{% include "components/column_filter.html" with heading="Provider" field=filters.provider %}</th>
         <th scope="col" aria-label="Status">{% include "components/column_filter.html" with heading="Status" field=filters.status align_end=True %}</th>
+        <th scope="col">Last successful sync</th>
+        <th scope="col">Next scheduled sync</th>
         <th scope="col">Actions</th>
       </tr></thead>
       <tbody>
@@ -32,21 +34,29 @@
         <tr{% if request.GET.source == "builtin" %} class="inventory-selected"{% endif %}>
           <td><strong>{{ default_source_label }}</strong></td><td>Google Workspace</td>
           <td><span class="status succeeded">Enabled</span></td>
+          <td>{% include "components/local_time.html" with at=deployment_last_success %}</td>
+          <td><span class="muted">Off</span></td>
           <td><a class="button secondary row-action" href="{% querystring source='builtin' %}#source-details"{% if request.GET.source == "builtin" %} aria-current="true"{% endif %}>Sync details</a></td>
         </tr>
         {% endif %}
-        {% for candidate in connections %}
+        {% for candidate, last_success in source_rows %}
         <tr{% if candidate.pk == connection.pk %} class="inventory-selected"{% endif %}>
           <td><strong>{{ candidate.name }}</strong></td>
           <td>{{ candidate.get_provider_display }}</td>
           <td>{% if candidate.enabled %}<span class="status succeeded">Enabled</span>{% else %}<span class="status neutral">Disabled</span>{% endif %}</td>
+          <td>{% include "components/local_time.html" with at=last_success %}</td>
+          <td>
+            {% if not candidate.enabled %}<span class="muted">Paused</span>
+            {% elif candidate.next_sync_at %}{% include "components/local_time.html" with at=candidate.next_sync_at %}
+            {% else %}<span class="muted">Off</span>{% endif %}
+          </td>
           <td><div class="actions inventory-actions">
             <a class="button secondary row-action" href="{% querystring source=candidate.source %}#source-details" aria-label="Sync details for {{ candidate.name }}"{% if candidate.pk == connection.pk %} aria-current="true"{% endif %}>Sync details</a>
             {% if user.is_superuser %}{% url 'directory_connection_edit' candidate.pk as edit_url %}{% include "components/edit_link.html" with edit_label="Edit "|add:candidate.name %}{% endif %}
           </div></td>
         </tr>
         {% empty %}
-          {% if not show_deployment %}<tr><td colspan="4" class="table-empty muted">{% if has_filters %}No remote sources match these filters.{% else %}No remote sources configured.{% endif %}</td></tr>{% endif %}
+          {% if not show_deployment %}<tr><td colspan="6" class="table-empty muted">{% if has_filters %}No remote sources match these filters.{% else %}No remote sources configured.{% endif %}</td></tr>{% endif %}
         {% endfor %}
       </tbody>
     </table>
@@ -119,5 +129,5 @@
 </section>
 {% endif %}
 {% include "components/list_script.html" %}
-{% if selected_source %}<script src="{% static 'local-time.js' %}" defer></script>{% endif %}
+{% if source_count or selected_source %}<script src="{% static 'local-time.js' %}" defer></script>{% endif %}
 {% endblock %}
