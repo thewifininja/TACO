@@ -11,7 +11,7 @@ from django.db.migrations.recorder import MigrationRecorder
 from django.views.decorators.debug import sensitive_variables
 from psycopg import sql
 
-from credentials.models import PskRegeneration
+from credentials.models import PskRegeneration, PskReplacementEmail
 from taco.recovery_keys import credential_key
 
 from .activity import record_activity
@@ -23,9 +23,12 @@ from .smtp import password_key
 KEY_FIELDS = ("PSK_KEY_FILE", "DIRECTORY_KEY_FILE", "FORTIGATE_KEY_FILE")
 HOST_TABLES = {
     BackupDestination._meta.db_table, BackupJob._meta.db_table, BackupSettings._meta.db_table,
-    PskRegeneration._meta.db_table, "django_session",
+    PskRegeneration._meta.db_table, PskReplacementEmail._meta.db_table, "django_session",
 }
-HOST_MIGRATIONS = {("accounts", "0008_backup_destinations"), ("credentials", "0011_psk_regeneration")}
+HOST_MIGRATIONS = {
+    ("accounts", "0008_backup_destinations"), ("credentials", "0011_psk_regeneration"),
+    ("credentials", "0012_psk_replacement_email"),
+}
 BOOTSTRAP_TABLES = {"accounts_administratorsetup", "django_content_type", "auth_permission"}
 
 
@@ -92,7 +95,7 @@ def verify_fresh(cursor, tables):
 
 def import_tables(cursor, archive, tables):
     cursor.execute(sql.SQL("TRUNCATE TABLE {} RESTART IDENTITY").format(
-        sql.SQL(", ").join(map(sql.Identifier, (*tables, "django_session"))),
+        sql.SQL(", ").join(map(sql.Identifier, (*tables, *sorted(HOST_TABLES)))),
     ))
     cursor.execute("SET CONSTRAINTS ALL DEFERRED")
     for table, columns in tables.items():

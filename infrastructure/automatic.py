@@ -9,7 +9,7 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from accounts.activity import record_activity
-from credentials import delivery, psk, remote_psk
+from credentials import delivery, psk, remote_psk, replacement_email
 from credentials.models import RemotePsk
 from directory.membership import application_is_current
 from directory.models import DirectoryConnection, RemoteUserGroup, SyncRun
@@ -120,6 +120,7 @@ def add_batch(target, policy, group, create, entries, inventory):
             group=group, entry=entry, vlan=policy.vlan, deployed_revision=credential.revision,
         ) for credential, entry in entries
     ])
+    replacement_email.confirm(placements)
     delivery.queue_first_deployments(policy, placements)
     if create and group not in policy.approved_groups:
         # The opt-in policy authorized creation. Reuse the verified group on later runs.
@@ -172,6 +173,7 @@ def edit_key(target, inventory, policy, credential, placement, action):
             target=target, policy=policy, profile=target.profile, group=placement.group,
             entry=placement.entry, revision=credential.revision,
         )
+        replacement_email.confirm([placement])
         record_activity(None, "Automatic FortiGate replacement", target.name, detail=placement.entry, administrator_only=True)
     else:
         ownership.verify_limit_change(target, inventory, confirmed, proposal)

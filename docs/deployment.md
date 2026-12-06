@@ -161,11 +161,13 @@ Administrators can review operator account changes, key reveals, and individual 
 
 ### Regenerate keys in bulk
 
-In **Local Users**, select users and open **Bulk edit → Preview key regeneration**. Local replacements use the generation settings on the bulk edit page. In **Remote Users**, select individual keyed users and choose **Preview regeneration**. When a remote list spans multiple pages, **Preview all matching keys** includes every match for the current search and filters. Remote replacements use each source’s saved generation settings.
+In **Local Users** or **Remote Users**, select users and choose **Preview regeneration**. When a remote list spans multiple pages, **Preview all matching keys** includes every match for the current search and filters. By default, local replacements use TACO’s standard format and remote replacements use each source’s saved generation settings.
 
 Review the affected users. To change the passphrase format for this batch, choose **Customize for this run** under **Generation settings**. Set the length range and character sets, or choose the number and separator for common words. The approved format applies only to that run. Choose **Approve and run now**, or enter a future date and time and choose **Approve and schedule**. A one-off run uses the browser’s local time. The worker rechecks the approved users and key revisions before replacing keys. A changed selection or invalid source puts the entire job in **Needs review** so an administrator can create a fresh preview. Review, cancel, and track jobs under **Key regeneration jobs** from either user list.
 
-Regeneration saves replacements in TACO and queues the normal FortiGate preview for affected profiles. Deployment follows each profile’s manual approval and opt-in automation settings. The regeneration job sends no emails.
+Choose **Cancel preview** before approving a batch or **Cancel run** while an approved job is still pending. Canceling leaves the selected keys unchanged.
+
+Regeneration saves replacements in TACO and queues the normal FortiGate preview for affected profiles. Deployment follows each profile’s manual approval and opt-in automation settings. To deliver the new passphrases automatically, enable **Wi-Fi delivery** and select **Email replacement keys after FortiGate confirms deployment** when approving the batch. This works for immediate and scheduled jobs. TACO waits for the exact approved revision on every profile known to manage the key when the job runs. For a key with no recorded deployment, TACO waits for its first verified deployment. Users need a valid email address at approval and delivery. Each opted-in key revision produces at most one automatic message, and the job page shows delivery progress.
 
 ## SMTP and removal approval alerts
 

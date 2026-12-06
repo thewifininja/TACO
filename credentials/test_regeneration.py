@@ -1,18 +1,21 @@
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import SmtpSettings
 from directory.local_bulk import sign_selection
 from directory.models import DirectoryConnection, Identity, LocalGroup, LocalIdentity, OrgUnit, SyncRun
-from infrastructure.models import DeploymentPolicy, FortiGate, FortiGatePreviewSchedule
+from infrastructure.models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGatePreviewSchedule
+from infrastructure.ownership import scope
 
-from . import psk, regeneration, remote_psk
-from .models import LocalPsk, PskEvent, PskRegeneration, RemotePsk
+from . import delivery, psk, regeneration, remote_psk, replacement_email
+from .models import LocalPsk, PskDelivery, PskDeliverySettings, PskEvent, PskRegeneration, PskReplacementEmail, RemotePsk
 
 
 class RegenerationTests(TestCase):
@@ -155,6 +158,75 @@ class RegenerationTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, PskRegeneration.Status.CANCELED)
         self.assertEqual(LocalPsk.objects.get(identity=user).revision, 1)
+
+    def test_local_list_has_direct_preview_and_can_cancel_before_approval(self):
+        identity = self.local_key("eligible")
+        self.assertContains(self.client.get(reverse("local_users")), "Preview regeneration")
+        response = self.client.post(reverse("preview_local_regeneration"), {"selected_ids": str(identity.pk)})
+        job = PskRegeneration.objects.get()
+        url = reverse("psk_regeneration_job", args=[job.pk])
+        self.assertRedirects(response, url)
+        self.assertContains(self.client.get(url), "Cancel preview")
+        other_admin = get_user_model().objects.create_superuser("different-admin")
+        self.client.force_login(other_admin)
+        self.assertEqual(self.client.post(url, {"action": "cancel"}).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertRedirects(self.client.post(url, {"action": "cancel"}), url)
+        self.client.post(url, {"action": "run", "confirm": "on"})
+        self.assertFalse(regeneration.process_one())
+        job.refresh_from_db()
+        self.assertEqual(job.status, PskRegeneration.Status.CANCELED)
+        self.assertEqual(LocalPsk.objects.get(identity=identity).revision, 1)
+
+    def test_scheduled_replacement_email_waits_for_every_managed_profile_and_sends_once(self):
+        identity = self.local_key("eligible")
+        identity.email = "local@example.test"
+        identity.save(update_fields=["email"])
+        group = LocalGroup.objects.create(name="Visitors")
+        identity.groups.add(group)
+        key = LocalPsk.objects.get(identity=identity)
+        placements = []
+        for name in ("Main", "Other"):
+            target = FortiGate.objects.create(name=name, origin="https://gate.example.test", vdom="root", profile=name)
+            policy = DeploymentPolicy.objects.create(
+                **scope(target), name="Guests", local_group=group, vlan=217,
+                group_limit=20, max_profile_groups=10, max_profile_keys=200,
+            )
+            placements.append(FortiGateKeyPlacement.objects.create(
+                **scope(target), local_key=key, policy=policy, group="Visitors", entry="eligible",
+                vlan=217, deployed_revision=1,
+            ))
+        PskDeliverySettings.objects.create(pk=1, enabled=True)
+        SmtpSettings.objects.create(pk=1, host="smtp.example.test", sender="wifi@example.test")
+        job = self.local_preview(identity)
+        url = reverse("psk_regeneration_job", args=[job.pk])
+        self.assertContains(self.client.get(url), "Email replacement keys after FortiGate confirms deployment")
+        self.assertRedirects(self.client.post(url, {
+            "action": "schedule", "confirm": "on", "email_replacements": "on",
+            "run_at_iso": (timezone.now() + timedelta(hours=1)).isoformat(),
+        }), url)
+        self.assertFalse(PskReplacementEmail.objects.exists())
+        PskRegeneration.objects.filter(pk=job.pk).update(run_at=timezone.now())
+        self.assertTrue(regeneration.process_one())
+        intent = PskReplacementEmail.objects.get()
+        self.assertEqual(intent.required_placements, [placement.pk for placement in placements])
+        self.assertEqual(intent.revision, 2)
+        self.assertContains(self.client.get(url), "1 pending")
+        with patch("accounts.smtp.send") as send:
+            self.assertFalse(delivery.process_one())
+            for index, placement in enumerate(placements):
+                placement.deployed_revision = 2
+                placement.save(update_fields=["deployed_revision"])
+                replacement_email.confirm([placement])
+                self.assertEqual(delivery.process_one(), index == 1)
+            self.assertEqual(send.call_args.args[3], ["local@example.test"])
+            key.refresh_from_db()
+            self.assertIn(psk.decrypt_local(key), send.call_args.args[2])
+            replacement_email.confirm(placements)
+            self.assertFalse(delivery.process_one())
+            send.assert_called_once()
+        self.assertEqual(PskDelivery.objects.get().status, PskDelivery.Status.SENT)
+        self.assertContains(self.client.get(url), "1 sent")
 
     def test_remote_job_requires_ready_source_and_current_approval(self):
         source = DirectoryConnection.objects.create(name="Workspace")

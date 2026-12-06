@@ -3,6 +3,7 @@ from datetime import timedelta
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -10,11 +11,11 @@ from accounts import smtp
 from accounts.activity import record_activity
 from accounts.models import SmtpSettings
 from directory.membership import application_is_current
-from directory.models import SyncRun
+from directory.models import DirectoryConnection, LocalIdentity, SyncRun
 
-from . import psk, remote_psk
+from . import psk, remote_psk, replacement_email
 from .delivery_templates import render_message
-from .models import PskDelivery, PskDeliverySettings, RemotePsk
+from .models import PskDelivery, PskDeliverySettings, PskReplacementEmail, RemotePsk
 
 
 CLAIM_TIMEOUT = timedelta(minutes=5)
@@ -89,10 +90,13 @@ def queue_first_deployments(policy, placements):
     if not snapshot or snapshot.status != SyncRun.Status.SUCCEEDED or not source.enabled:
         return
     keys = policy.remote_group.members.filter(identity__run__source=source.source).values("identity__external_id")
+    replacement_keys = PskReplacementEmail.objects.filter(
+        remote_key_id__in=[placement.remote_key_id for placement in placements], revision=F("remote_key__revision"),
+    ).values("remote_key_id")
     key_ids = dict(RemotePsk.objects.filter(
         pk__in=[placement.remote_key_id for placement in placements], connection=source,
         external_id__in=keys,
-    ).values_list("pk", "external_id"))
+    ).exclude(pk__in=replacement_keys).values_list("pk", "external_id"))
     addresses = dict(snapshot.identities.filter(
         external_id__in=key_ids.values(), suspended=False,
     ).values_list("external_id", "email"))
@@ -133,14 +137,32 @@ def claim():
     return job
 
 
-@sensitive_variables("key", "message")
 def process_one():
-    job = claim()
+    job = claim() or replacement_email.claim()
     if job is None:
         return False
+    intent = getattr(job, "replacement_email", None)
+    if intent is None:
+        return deliver(job)
+    with transaction.atomic():
+        if intent.remote_key_id:
+            owner = DirectoryConnection.objects.filter(pk=intent.remote_key.connection_id)
+        else:
+            owner = LocalIdentity.objects.filter(pk=intent.local_key.identity_id)
+        if not owner.select_for_update().exists() or not replacement_email.all_required_confirmed(intent):
+            set_status(job, PskDelivery.Status.CANCELED, "Replacement Wi-Fi delivery canceled")
+            return True
+        job.refresh_from_db()
+        if job.status != PskDelivery.Status.SENDING:
+            return True
+        return deliver(job, replacing=True)
+
+
+@sensitive_variables("key", "message")
+def deliver(job, *, replacing=False):
     config, relay = get_config()
     placement = job.placement
-    if config and config.enabled and placement and placement.remote_key_id:
+    if not replacing and config and config.enabled and placement and placement.remote_key_id:
         source = placement.remote_key.connection
         run = remote_psk.latest_run(source)
         now = timezone.now()

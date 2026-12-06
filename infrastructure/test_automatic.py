@@ -4,12 +4,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import SmtpSettings
-from credentials import remote_psk
-from credentials.models import PskDelivery, PskDeliverySettings, PskEvent, RemotePsk
+from credentials import delivery, regeneration
+from credentials.models import PskDelivery, PskDeliverySettings, PskRegeneration, PskReplacementEmail, RemotePsk
 from directory.models import DirectoryConnection, RemoteGroupRule, RemoteUserGroup, SyncRun
 from directory.providers import DirectorySnapshot, MockWorkspace
 from directory.sync import process_one, queue_sync
@@ -116,7 +117,6 @@ class AutomaticReconciliationTests(TestCase):
     def test_replaces_an_owned_revision_and_refuses_automatic_adoption(self):
         self.sync()
         key, neighbor = [RemotePsk.objects.get(connection=self.source, external_id=external_id) for external_id in ("alex", "jordan")]
-        remote_psk.save(self.source.pk, "alex", None, "Temporary-replacement123", PskEvent.Action.RESET, 1)
         from .provisioning import key_entry_name
 
         names = {
@@ -127,6 +127,15 @@ class AutomaticReconciliationTests(TestCase):
             **scope(self.target), remote_key=key, policy=self.policy, group="TACO-Guest-001", entry=names["alex"],
             vlan=217, deployed_revision=1,
         )
+        PskDeliverySettings.objects.create(pk=1, enabled=True)
+        SmtpSettings.objects.create(pk=1, host="smtp.example.test", sender="wifi@example.test")
+        admin = get_user_model().objects.create_superuser("bulk-admin")
+        job = regeneration.create_remote_preview(admin, {key.pk})
+        job.plan["email_replacements"] = True
+        job.status, job.run_at = PskRegeneration.Status.PENDING, timezone.now()
+        job.save(update_fields=["plan", "status", "run_at"])
+        self.assertTrue(regeneration.process_one())
+        self.assertFalse(delivery.process_one())
         inventory = {"profiles": [{"name": "Campus", "groups": [{
             "name": placement.group, "vlan": 217, "key_count": 2,
             "key_names": list(names.values()),
@@ -147,6 +156,11 @@ class AutomaticReconciliationTests(TestCase):
         placement.refresh_from_db()
         self.assertEqual(placement.deployed_revision, 2)
         self.assertFalse(FortiGateKeyPlacement.objects.filter(remote_key=neighbor).exists())
+        self.assertEqual(PskReplacementEmail.objects.get().confirmed_placement, placement)
+        with patch("accounts.smtp.send") as send:
+            self.assertTrue(delivery.process_one())
+            self.assertFalse(delivery.process_one())
+        self.assertEqual(send.call_args.args[3], ["alex@example.test"])
 
     def test_removals_apply_below_threshold_and_hold_above_it(self):
         self.sync()

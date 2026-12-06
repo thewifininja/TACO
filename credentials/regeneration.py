@@ -12,7 +12,7 @@ from accounts.models import BackupSettings
 from directory.models import DirectoryConnection, LocalIdentity, SyncRun
 from infrastructure.preview_events import active_policies, queue_profiles
 
-from . import psk, remote_psk
+from . import psk, remote_psk, replacement_email
 from .forms import PskGenerationSettingsForm
 from .models import LocalPsk, PskEvent, PskRegeneration, RemotePsk, RemotePskChange
 
@@ -24,7 +24,7 @@ class RegenerationError(Exception):
 def row(credential, identity, identifier, *, source=""):
     return {
         "key": credential.pk, "revision": credential.revision,
-        "name": identity.display_name, "identifier": identifier, "source": source,
+        "name": identity.display_name, "identifier": identifier, "source": source, "email": identity.email,
     }
 
 
@@ -137,7 +137,11 @@ def apply(job, operator):
         targets, rules, credentials = remote_selection([item["key"] for item in plan["targets"]], lock=True)
         if override is None and rules != plan["rules"]:
             raise RegenerationError("A source or its generation settings changed. Create and approve a new preview.")
-    if targets != plan["targets"]:
+    approved_targets = plan["targets"]
+    if len(targets) != len(approved_targets) or any(
+        any(actual.get(field) != value for field, value in approved.items() if field != "email" or plan.get("email_replacements"))
+        for actual, approved in zip(targets, approved_targets)
+    ):
         raise RegenerationError("A selected user or key changed. Create and approve a new preview.")
 
     generation_settings = {"override": override} if override is not None else rules
@@ -180,6 +184,8 @@ def apply(job, operator):
     else:
         for source, key_ids in remote_ids.items():
             profiles |= Q(remote_group__connection_id=source, remote_group__members__identity__external_id__in=key_ids)
+    if plan.get("email_replacements"):
+        replacement_email.register(job, credentials)
     queue_profiles(active_policies().filter(profiles))
 
 

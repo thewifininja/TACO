@@ -18,7 +18,7 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_http_methods, require_safe
 
 from accounts.activity import record_activity
-from credentials import delivery, psk, remote_psk
+from credentials import delivery, psk, remote_psk, replacement_email
 from credentials.models import KeyClientLimit, LocalPsk
 from directory.models import DirectoryConnection, LocalIdentity, RemoteUserGroup
 from taco.list_forms import OperatorListFilter
@@ -329,7 +329,11 @@ def apply_group_addition(target_id, signed_plan, user):
             raise ProvisioningCheckError(
                 "FortiGate created the key, but the requested client limit could not be confirmed. Review the entry on FortiGate."
             )
-    ownership.record(target, credential, addition.group, addition.entry, addition.vlan, user, policy=row.winner, deployed_revision=credential.revision)
+    placement = ownership.record(
+        target, credential, addition.group, addition.entry, addition.vlan, user,
+        policy=row.winner, deployed_revision=credential.revision,
+    )
+    replacement_email.confirm([placement])
     return addition
 
 
@@ -384,6 +388,7 @@ def apply_remote_group(target_id, signed_plan, operator):
                 target, credential, approved["group"], approved["entries"][external_id],
                 approved["vlan"], operator, remote=True, policy=policy, deployed_revision=approved["revisions"][external_id][0],
             ))
+    replacement_email.confirm(placements)
     delivery.queue_first_deployments(policy, placements)
     return policy, approved["group"], len(keys)
 
@@ -612,6 +617,7 @@ def manage_existing_key(target_id, signed_plan, operator):
             target=target, policy=policy, profile=target.profile, group=placement.group,
             entry=placement.entry, revision=approved["revision"], operator=operator,
         )
+        replacement_email.confirm([placement])
     elif approved["kind"] == "adopt":
         record_activity(operator, "FortiGate key ownership confirmed", target.name, detail=placement.entry, administrator_only=True)
     return policy, approved["kind"]

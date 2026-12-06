@@ -499,10 +499,12 @@ class SyncPreviewTests(TestCase):
     def test_managed_key_replacement_requires_current_revision_and_marker_readback(self):
         from unittest.mock import patch
 
+        from accounts.models import SmtpSettings
+        from credentials.models import PskDeliverySettings, PskRegeneration, PskReplacementEmail
         from .models import FortiGateKeyPlacement, FortiGateKeyReplacement
 
         group = LocalGroup.objects.create(name="Lab rotation")
-        identity = LocalIdentity.objects.create(username="rotation", display_name="Rotation")
+        identity = LocalIdentity.objects.create(username="rotation", display_name="Rotation", email="rotation@example.test")
         group.identities.add(identity)
         key = LocalPsk.objects.create(identity=identity, ciphertext=b"fixture", key_fingerprint="fixture", revision=2)
         policy = self.policy("Lab rotation", priority=10, vlan=210, local_group=group)
@@ -511,6 +513,12 @@ class SyncPreviewTests(TestCase):
             target=self.target, policy=policy, origin=self.target.origin, vdom=self.target.vdom,
             profile=self.target.profile, group="Lab", entry=entry, vlan=210,
             local_key=key, recorded_by=self.admin, deployed_revision=1,
+        )
+        PskDeliverySettings.objects.create(pk=1, enabled=True)
+        SmtpSettings.objects.create(pk=1, host="smtp.example.test", sender="wifi@example.test")
+        batch = PskRegeneration.objects.create(kind="local", plan={}, created_by=self.admin)
+        intent = PskReplacementEmail.objects.create(
+            regeneration=batch, local_key=key, revision=3, recipient=identity.email, required_placements=[placement.pk],
         )
         live_group = {
             "name": "Lab", "vlan": 210, "key_names": [entry, "neighbor"], "key_count": 2,
@@ -532,6 +540,8 @@ class SyncPreviewTests(TestCase):
             key.save(update_fields=["revision"])
             self.assertContains(self.client.post(self.url, {"management_approval": old}), "proposal changed")
             write.assert_not_called()
+            intent.refresh_from_db()
+            self.assertIsNone(intent.confirmed_placement)
 
             preview = self.client.post(self.url, {"policy": policy.pk})
             approval = preview.context["policy_preview"][0].management_approval
@@ -542,6 +552,8 @@ class SyncPreviewTests(TestCase):
             placement.refresh_from_db()
             self.assertEqual(placement.deployed_revision, 3)
             self.assertEqual(FortiGateKeyReplacement.objects.get().revision, 3)
+            intent.refresh_from_db()
+            self.assertEqual(intent.confirmed_placement, placement)
             self.assertNotContains(self.client.post(self.url, {"policy": policy.pk}), "Replace key")
 
     def test_large_removal_requires_exact_batch_approval(self):

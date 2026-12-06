@@ -7,6 +7,7 @@ from django.core import signing
 from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
@@ -19,7 +20,7 @@ from infrastructure.models import FortiGateKeyPlacement
 
 from . import delivery
 from .delivery_templates import DEMO_KEY, DEMO_NAME, render_message, validate_templates
-from .models import PskDelivery, PskDeliverySettings
+from .models import PskDelivery, PskDeliverySettings, PskReplacementEmail
 
 
 APPROVAL_SALT = "taco.wifi-delivery.manual.v1"
@@ -66,6 +67,9 @@ def settings_page(request):
                     PskDelivery.objects.filter(status__in=[
                         PskDelivery.Status.QUEUED, PskDelivery.Status.SENDING,
                     ]).update(status=PskDelivery.Status.CANCELED)
+                    PskReplacementEmail.objects.filter(
+                        delivery__isnull=True, canceled_at__isnull=True,
+                    ).update(canceled_at=timezone.now())
                 record_activity(request.user, "Wi-Fi delivery settings saved", "Wi-Fi delivery", administrator_only=True)
                 messages.success(request, "Wi-Fi delivery settings saved.")
                 return redirect("psk_delivery_settings")

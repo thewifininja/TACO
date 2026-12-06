@@ -174,3 +174,26 @@ class PskDelivery(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["status", "available_at", "created_at"])]
+
+
+class PskReplacementEmail(models.Model):
+    regeneration = models.ForeignKey(PskRegeneration, on_delete=models.CASCADE, related_name="replacement_emails")
+    local_key = models.ForeignKey(LocalPsk, null=True, on_delete=models.CASCADE)
+    remote_key = models.ForeignKey(RemotePsk, null=True, on_delete=models.CASCADE)
+    revision = models.PositiveIntegerField()
+    recipient = models.EmailField()
+    required_placements = models.JSONField(default=list)
+    confirmed_placement = models.ForeignKey("infrastructure.FortiGateKeyPlacement", null=True, on_delete=models.SET_NULL)
+    delivery = models.OneToOneField(PskDelivery, null=True, on_delete=models.PROTECT, related_name="replacement_email")
+    canceled_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(models.Q(local_key__isnull=False, remote_key__isnull=True)
+                           | models.Q(local_key__isnull=True, remote_key__isnull=False)),
+                name="replacement_email_exactly_one_key",
+            ),
+            models.UniqueConstraint(fields=["local_key", "revision"], name="unique_local_replacement_email_revision"),
+            models.UniqueConstraint(fields=["remote_key", "revision"], name="unique_remote_replacement_email_revision"),
+        ]

@@ -15,9 +15,9 @@ from directory.sync import process_one as sync_one, queue_sync
 from infrastructure.models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement
 from infrastructure.ownership import scope
 
-from . import delivery, psk, remote_psk
+from . import delivery, psk, remote_psk, replacement_email
 from .delivery_templates import DEMO_KEY, render_message
-from .models import LocalPsk, PskDelivery, PskDeliverySettings, PskEvent, RemotePsk
+from .models import LocalPsk, PskDelivery, PskDeliverySettings, PskEvent, PskRegeneration, PskReplacementEmail, RemotePsk
 
 
 class KeyDeliveryTests(TestCase):
@@ -53,6 +53,22 @@ class KeyDeliveryTests(TestCase):
             **scope(cls.target), remote_key=cls.key, policy=cls.policy, group="Guest", entry="dummy-alex",
             vlan=217, deployed_revision=cls.key.revision,
         )
+
+    def test_confirmed_replacement_cannot_send_to_a_changed_address(self):
+        batch = PskRegeneration.objects.create(kind="remote", created_by=self.admin, plan={})
+        intent = PskReplacementEmail.objects.create(
+            regeneration=batch, remote_key=self.key, revision=self.key.revision, recipient="alex@example.test",
+        )
+        replacement_email.confirm([self.placement])
+        intent.refresh_from_db()
+        self.assertEqual(intent.confirmed_placement_id, self.placement.pk)
+        delivery.queue_first_deployments(self.policy, [self.placement])
+        self.assertFalse(PskDelivery.objects.exists())
+        remote_psk.latest_run(self.source).identities.filter(external_id="alex").update(email="changed@example.test")
+        with patch("accounts.smtp.send") as send:
+            self.assertTrue(delivery.process_one())
+            send.assert_not_called()
+        self.assertEqual(PskDelivery.objects.get().status, PskDelivery.Status.CANCELED)
 
     def verify_email(self, recipient="alex@example.test"):
         with patch("smtplib.SMTP") as smtp_client:

@@ -18,9 +18,12 @@
       <p class="muted">{{ identities|length }} {% if identities|length == 1 %}user{% else %}users{% endif %}</p>
       {% if has_filters or filters.errors %}<a class="button secondary" href="{% url 'local_users' %}">Clear filters</a>{% endif %}
       {% if identities and not request.key_access %}
-      <form id="local-user-selection" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'local_user_bulk_edit' %}">
+      <form id="local-user-selection" class="actions" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'local_user_bulk_edit' %}">
         {% csrf_token %}
         <button class="button secondary" name="action" value="review">Bulk edit</button>
+        {% if user.is_superuser %}
+        <button class="button secondary" type="submit" formaction="{% url 'preview_local_regeneration' %}">Preview regeneration</button>
+        {% endif %}
       </form>
       {% endif %}
     </div>
