@@ -104,13 +104,13 @@ def request_profiles(origin, vdom, token, ca_file=None, *, create=None, skip_cer
 
 
 @sensitive_variables("token", "data", "body", "response", "raw", "payload")
-def request_mpsk_json(origin, vdom, token, ca_file, path, *, data=None, skip_certificate_validation=False):
+def request_mpsk_json(origin, vdom, token, ca_file, path, *, data=None, delete=False, skip_certificate_validation=False):
     endpoint = fortigate_origin(origin) + path
     verify = False if skip_certificate_validation else str(ca_file) if ca_file else True
     try:
         with requests.Session() as session:
             session.trust_env = False
-            request = session.get if data is None else session.post
+            request = session.delete if delete else session.get if data is None else session.post
             body = {} if data is None else {"json": data}
             with request(
                 endpoint, params={"vdom": vdom} if vdom else {},
@@ -118,6 +118,8 @@ def request_mpsk_json(origin, vdom, token, ca_file, path, *, data=None, skip_cer
                 timeout=(5, 20), verify=verify,
                 allow_redirects=False, stream=True, **body,
             ) as response:
+                if delete and response.status_code == 204:
+                    return {"status": "success"}
                 if response.status_code not in ({200} if data is None else {200, 201}):
                     raise DiscoveryError(f"FortiGate returned HTTP {response.status_code}. Check API permissions and VDOM.")
                 raw = bytearray()
@@ -277,6 +279,18 @@ def remove_key_from_group(origin, vdom, token, ca_file, profile, group, entry, *
         origin, vdom, token, ca_file, profile, [(group, entry)],
         skip_certificate_validation=skip_certificate_validation,
     )
+
+
+@sensitive_variables("token", "payload")
+def delete_mpsk_key(origin, vdom, token, ca_file, profile, group, entry, *, skip_certificate_validation=False):
+    profile, group, entry = (quote(name, safe="") for name in (profile, group, entry))
+    path = f"{MPSK_PROFILES_PATH}/{profile}/mpsk-group/{group}/mpsk-key/{entry}"
+    payload = request_mpsk_json(
+        origin, vdom, token, ca_file, path, delete=True,
+        skip_certificate_validation=skip_certificate_validation,
+    )
+    if not isinstance(payload, dict) or payload.get("status") != "success":
+        raise DiscoveryError("FortiGate did not confirm deletion of the individual MPSK entry.")
 
 
 @sensitive_variables("token")

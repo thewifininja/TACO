@@ -84,7 +84,7 @@ def sign_proposal(change, data, operator):
     return replace(change, management_approval=signing.dumps({**data, "operator": str(operator.pk)}, salt=SALT))
 
 
-def verify_removals(target, before, after, approvals):
+def verify_removals(target, before, after, approvals, *, allow_pruned_empty_groups=False):
     expected = deepcopy({group["name"]: group for group in profile_groups(target, before)})
     observed = {group["name"]: group for group in profile_groups(target, after)}
     for approved in approvals:
@@ -96,5 +96,9 @@ def verify_removals(target, before, after, approvals):
         revisions.pop(approved["entry"], None)
         if not revisions:
             group.pop("key_revisions", None)
+    if allow_pruned_empty_groups:
+        for name in {approved["group"] for approved in approvals}:
+            if name not in observed and not expected[name]["key_names"]:
+                del expected[name]
     if expected != observed:
         raise ProvisioningCheckError("FortiGate did not confirm the exact removal plan. Review live inventory.")

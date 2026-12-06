@@ -40,14 +40,16 @@ class DirectoryDeletionTests(TestCase):
     def approve(self, url):
         return self.client.post(url, {"approval": self.client.get(url).context["approval"]})
 
-    def placement(self, **kwargs):
+    def placement(self, *, entry="local", **kwargs):
         return FortiGateKeyPlacement.objects.create(
             target=self.target, origin=self.target.origin, vdom="root", profile="profile", group="Guest",
-            entry="local", vlan=10, **kwargs,
+            entry=entry, vlan=10, **kwargs,
         )
 
-    def inventory(self, names, *, vlan=10):
+    def inventory(self, names, *, vlan=10, revisions=None):
         group = {"name": "Guest", "vlan": vlan, "key_names": names, "key_count": len(names)}
+        if revisions:
+            group["key_revisions"] = revisions
         return {"profiles": [{"name": "profile", "groups": [group]}]}
 
     def test_confirmation_is_read_only_and_deletes_local_user_and_key(self):
@@ -107,6 +109,49 @@ class DirectoryDeletionTests(TestCase):
             self.assertTrue(retirement.process_one())
         remove.assert_not_called()
         self.assertEqual(FortiGateKeyRetirement.objects.get().status, "failed")
+
+    def test_unmarked_taco_entry_can_retire_but_conflicting_marker_still_blocks(self):
+        entry = "taco-local-0123456789ab"
+        self.placement(local_key=self.local_key, entry=entry, deployed_revision=1)
+        self.approve(self.local_url)
+        before = self.inventory([entry, "neighbor"], revisions={entry: 2})
+        with patch.object(retirement, "profile_request", return_value=before), \
+                patch.object(retirement, "remove_keys_from_profile") as remove:
+            self.assertTrue(retirement.process_one())
+        remove.assert_not_called()
+        self.assertIn("revision marker", FortiGateKeyRetirement.objects.get().error)
+
+        self.client.post(reverse("fortigate_retirements"))
+        unmarked = self.inventory([entry, "neighbor"])
+        with (
+            patch.object(retirement, "profile_request", side_effect=[unmarked, self.inventory(["neighbor"])]),
+            patch.object(retirement, "fortigate_access", return_value=nullcontext(("dummy-token", None))),
+            patch.object(retirement, "remove_keys_from_profile") as remove,
+        ):
+            self.assertTrue(retirement.process_one())
+        remove.assert_called_once()
+        self.assertTrue(FortiGateKeyRemoval.objects.filter(entry=entry, operator=self.admin).exists())
+
+    def test_script_error_falls_back_to_deleting_only_the_verified_entry(self):
+        self.placement(local_key=self.local_key)
+        self.approve(self.local_url)
+        neighbor = {"name": "Other", "vlan": 20, "key_names": ["neighbor"], "key_count": 1}
+        before = self.inventory(["local"])
+        before["profiles"][0]["groups"].append(neighbor)
+        after = {"profiles": [{"name": "profile", "groups": [neighbor]}]}
+        with (
+            patch.object(retirement, "profile_request", side_effect=[before, before, after]),
+            patch.object(retirement, "fortigate_access", return_value=nullcontext(("dummy-token", None))),
+            patch.object(retirement, "remove_keys_from_profile", side_effect=DiscoveryError("HTTP 500")),
+            patch("infrastructure.fortigate.request_mpsk_json", return_value={"status": "success"}) as request,
+        ):
+            self.assertTrue(retirement.process_one())
+        request.assert_called_once_with(
+            self.target.origin, "root", "dummy-token", None,
+            "/api/v2/cmdb/wireless-controller/mpsk-profile/profile/mpsk-group/Guest/mpsk-key/local",
+            delete=True, skip_certificate_validation=False,
+        )
+        self.assertFalse(FortiGateKeyRetirement.objects.exists())
 
     def test_source_deletion_removes_only_its_data(self):
         run = SyncRun.objects.create(source=self.source.source, status=SyncRun.Status.SUCCEEDED)

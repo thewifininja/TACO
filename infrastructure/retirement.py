@@ -1,10 +1,11 @@
+import re
 from copy import copy
 
 from django.db import transaction
 
 from credentials.models import PskDelivery
 
-from .fortigate import DiscoveryError, remove_keys_from_profile
+from .fortigate import DiscoveryError, delete_mpsk_key, remove_keys_from_profile
 from .models import FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyRetirement
 from .profile import fortigate_access, policies_for, profile_request
 from .provisioning import ProvisioningCheckError, profile_groups
@@ -15,6 +16,7 @@ from .remote_removal import verify_removals
 BATCH_SIZE = 100
 SCOPE = ("target_id", "origin", "vdom", "profile")
 LOCATION = (*SCOPE, "group", "entry")
+TACO_ENTRY_NAME = re.compile(r"taco-[a-z0-9_-]{1,17}-[0-9a-f]{12}")
 
 
 def enqueue(placements, operator):
@@ -45,13 +47,19 @@ def removal_entries(target, inventory, jobs):
         group = groups.get(job.group.casefold())
         matches = [] if group is None else [entry for entry in group["key_names"] if entry.casefold() == job.entry.casefold()]
         if (job.group.casefold(), job.entry.casefold()) in recorded:
-            failed.append(job)
+            failed.append((job, "Another active placement now owns this FortiGate entry."))
         elif not matches:
             confirmed.append(job)
-        elif (group["name"] != job.group or matches != [job.entry] or group["vlan"] != job.vlan
-              or (job.deployed_revision is not None and group.get("key_revisions", {}).get(job.entry) != job.deployed_revision)):
-            failed.append(job)
+        elif group["name"] != job.group or matches != [job.entry] or group["vlan"] != job.vlan:
+            failed.append((job, "The FortiGate group, entry name, or VLAN differs from the recorded placement."))
         else:
+            revision = group.get("key_revisions", {}).get(job.entry)
+            legacy_name = re.fullmatch(rf"taco-{target.pk.hex[:12]}-[0-9a-f]+", job.entry)
+            # Initial provisioning records the revision in TACO without writing a FortiGate comment.
+            marker_optional = revision is None and (TACO_ENTRY_NAME.fullmatch(job.entry) or legacy_name)
+            if job.deployed_revision is not None and revision != job.deployed_revision and not marker_optional:
+                failed.append((job, "The FortiGate revision marker is missing or differs from the recorded revision."))
+                continue
             entries.append({"group": job.group, "entry": job.entry})
             confirmed.append(job)
     return entries, confirmed, failed
@@ -61,6 +69,25 @@ def fail(jobs, error):
     FortiGateKeyRetirement.objects.filter(pk__in=[job.pk for job in jobs]).update(
         status=FortiGateKeyRetirement.Status.FAILED, error=error[:240],
     )
+
+
+def remove_entries(target, before, entries):
+    locations = [(entry["group"], entry["entry"]) for entry in entries]
+    options = {"skip_certificate_validation": target.skip_certificate_validation}
+    with fortigate_access(target) as (token, ca_path):
+        try:
+            remove_keys_from_profile(target.origin, target.vdom, token, ca_path, target.profile, locations, **options)
+        except DiscoveryError as error:
+            if len(locations) != 1 or "HTTP 500" not in str(error):
+                raise
+            observed = profile_request(target, include_key_names=True)
+            if profile_groups(target, observed) != profile_groups(target, before):
+                verify_removals(target, before, observed, entries, allow_pruned_empty_groups=True)
+                return
+            group, entry = locations[0]
+            delete_mpsk_key(target.origin, target.vdom, token, ca_path, target.profile, group, entry, **options)
+    after = profile_request(target, include_key_names=True)
+    verify_removals(target, before, after, entries, allow_pruned_empty_groups=True)
 
 
 @transaction.atomic
@@ -83,16 +110,10 @@ def process_one():
     try:
         before = profile_request(deployed_target, include_key_names=True)
         entries, confirmed, failed = removal_entries(deployed_target, before, jobs)
-        fail(failed, "The FortiGate entry no longer matches the recorded ownership, VLAN, or revision.")
+        for job, error in failed:
+            fail([job], error)
         if entries:
-            with fortigate_access(deployed_target) as (token, ca_path):
-                remove_keys_from_profile(
-                    target.origin, target.vdom, token, ca_path, first.profile,
-                    [(entry["group"], entry["entry"]) for entry in entries],
-                    skip_certificate_validation=target.skip_certificate_validation,
-                )
-            after = profile_request(deployed_target, include_key_names=True)
-            verify_removals(deployed_target, before, after, entries)
+            remove_entries(deployed_target, before, entries)
     except (DiscoveryError, ProvisioningCheckError) as error:
         fail(jobs, str(error))
     else:
