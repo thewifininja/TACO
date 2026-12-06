@@ -50,7 +50,7 @@
         <th scope="col" aria-label="Groups">{% include "components/column_filter.html" with heading="Groups" field=filters.group %}</th>
         <th scope="col" aria-label="Status">{% include "components/column_filter.html" with heading="Status" field=filters.status align_end=True %}</th>
         {% if show_keys %}<th scope="col">Wi-Fi PSK</th>{% endif %}
-        {% if show_keys and user.is_superuser %}<th scope="col">Actions</th>{% endif %}
+        {% if user.is_superuser %}<th scope="col">Actions</th>{% endif %}
       </tr></thead>
       <tbody>
       {% for identity, source_name in rows %}
@@ -83,16 +83,18 @@
             {% endif %}
             </div>
           </td>
+          {% endif %}
           {% if user.is_superuser %}<td>
             {% if identity.can_edit_key %}
             {% url 'edit_remote_psk' identity.pk as edit_url %}
             {% include "components/edit_link.html" with edit_label="Edit PSK for "|add:identity.display_name %}
+            {% else %}
+            <a class="button secondary row-action" href="{% url 'remote_user_delete' identity.pk %}">Delete user</a>
             {% endif %}
           </td>{% endif %}
-          {% endif %}
         </tr>
       {% empty %}
-        <tr><td colspan="{% if show_keys and user.is_superuser %}8{% elif show_keys %}6{% else %}5{% endif %}" class="table-empty muted">{% if has_filters %}No synced users match these filters.{% else %}No users from the selected sources have been synced yet.{% endif %}</td></tr>
+        <tr><td colspan="{% if show_keys and user.is_superuser %}8{% elif show_keys or user.is_superuser %}6{% else %}5{% endif %}" class="table-empty muted">{% if has_filters %}No synced users match these filters.{% else %}No users from the selected sources have been synced yet.{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>

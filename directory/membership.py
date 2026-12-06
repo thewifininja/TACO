@@ -121,7 +121,7 @@ def reconcile_source_memberships(connection, snapshot):
         ).order_by("-pk").first()
         if application_is_current(last, rule, snapshot):
             continue
-        desired = snapshot.identities.filter(suspended=False).order_by()
+        desired = snapshot.identities.managed().filter(suspended=False).order_by()
         if rule.source_group_id:
             selector = snapshot.groups.filter(external_id=rule.source_group_id).first()
             if selector is None:

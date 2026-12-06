@@ -129,8 +129,8 @@ class FortiGateKeyPlacement(models.Model):
 
 class FortiGateKeyRemoval(models.Model):
     target = models.ForeignKey(FortiGate, on_delete=models.PROTECT)
-    policy = models.ForeignKey(DeploymentPolicy, on_delete=models.PROTECT)
-    remote_key = models.ForeignKey("credentials.RemotePsk", on_delete=models.PROTECT)
+    policy = models.ForeignKey(DeploymentPolicy, null=True, on_delete=models.SET_NULL)
+    remote_key = models.ForeignKey("credentials.RemotePsk", null=True, on_delete=models.SET_NULL)
     origin = models.URLField(max_length=255)
     vdom = models.CharField(max_length=35)
     profile = models.CharField(max_length=100)
@@ -143,13 +143,36 @@ class FortiGateKeyRemoval(models.Model):
 
 class FortiGateKeyReplacement(models.Model):
     target = models.ForeignKey(FortiGate, on_delete=models.PROTECT)
-    policy = models.ForeignKey(DeploymentPolicy, on_delete=models.PROTECT)
+    policy = models.ForeignKey(DeploymentPolicy, null=True, on_delete=models.SET_NULL)
     profile = models.CharField(max_length=100)
     group = models.CharField(max_length=35)
     entry = models.CharField(max_length=35)
     revision = models.PositiveIntegerField()
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     occurred_at = models.DateTimeField(auto_now_add=True)
+
+
+class FortiGateKeyRetirement(models.Model):
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        FAILED = "failed", "Needs review"
+
+    target = models.ForeignKey(FortiGate, on_delete=models.PROTECT)
+    origin = models.URLField(max_length=255)
+    vdom = models.CharField(max_length=35)
+    profile = models.CharField(max_length=100)
+    group = models.CharField(max_length=35)
+    entry = models.CharField(max_length=35)
+    vlan = models.PositiveIntegerField()
+    deployed_revision = models.PositiveIntegerField(null=True)
+    operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    error = models.CharField(max_length=240, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["target", "origin", "vdom", "profile", "group", "entry"], name="unique_pending_key_retirement",
+        )]
 
 
 class FortiGateRemovalThreshold(models.Model):

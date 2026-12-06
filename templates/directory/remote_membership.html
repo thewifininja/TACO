@@ -4,7 +4,10 @@
 {% url 'remote_group_edit' group.pk as edit_url %}
 <header class="page-heading">
   <div><h1>Edit remote group</h1><p class="muted">{{ group.connection.name }} · {{ member_count }} applied member{{ member_count|pluralize }}</p></div>
-  <a class="button secondary" href="{% url 'user_groups' %}">Back to User Groups</a>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'user_groups' %}">Back to User Groups</a>
+    {% if user.is_superuser %}<a class="button secondary sync-destructive" href="{% url 'remote_group_delete' group.pk %}">Delete group</a>{% endif %}
+  </div>
 </header>
 <div class="connection-layout">
   <section class="card editor">

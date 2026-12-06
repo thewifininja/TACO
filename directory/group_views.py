@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Q
@@ -10,9 +11,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
 from accounts.activity import record_activity
+from infrastructure.models import DeploymentPolicy
 from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
 
+from . import deletion
 from .group_forms import GroupTypeForm, LocalGroupForm, RemoteMembershipRuleForm, RemoteUserGroupForm
 from .local_views import save_form
 from .membership import (
@@ -78,28 +81,33 @@ def add_group(request):
 @login_required
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
+@transaction.atomic
 def local_group_edit(request, pk=None):
     require_operator(request)
-    group = get_object_or_404(LocalGroup, pk=pk) if pk is not None else None
+    groups = LocalGroup.objects.select_for_update() if request.method == "POST" else LocalGroup.objects.all()
+    group = get_object_or_404(groups, pk=pk) if pk is not None else None
     form = LocalGroupForm(request.POST if request.method == "POST" else None, instance=group)
     if save_form(form, request, "Local group saved.", after_save=lambda saved: record_activity(
         request.user, "Local group saved", saved.name,
     ) if form.has_changed() else None):
         return redirect("user_groups")
     return render(request, "directory/group_edit.html", {
-        "form": form, "title": "Edit local group" if group else "Add local group",
+        "form": form, "group": group, "title": "Edit local group" if group else "Add local group",
     })
 
 
 @login_required
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
+@transaction.atomic
 def remote_group_edit(request, pk=None):
     require_operator(request)
     groups = RemoteUserGroup.objects.select_related("connection").defer("connection__encrypted_key")
-    group = get_object_or_404(groups, pk=pk) if pk is not None else None
     action = request.POST.get("action") if request.method == "POST" else None
     details_post = request.method == "POST" and action is None
+    if details_post:
+        groups = groups.select_for_update(of=("self",))
+    group = get_object_or_404(groups, pk=pk) if pk is not None else None
     form = RemoteUserGroupForm(request.POST if details_post else None, instance=group)
     if save_form(form, request, "Remote group saved.", after_save=lambda saved: record_activity(
         request.user, "Remote group saved", saved.name,
@@ -117,6 +125,23 @@ def remote_group_edit(request, pk=None):
         "form": form, "title": "Add remote group",
         "needs_source": not DirectoryConnection.objects.exists(),
     })
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def delete_group(request, pk, *, remote=False):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    model = RemoteUserGroup if remote else LocalGroup
+    field = "remote_group" if remote else "local_group"
+    return deletion.confirm(
+        request, queryset=model.objects.all(), pk=pk, label="remote group" if remote else "local group",
+        subject="name", description="This permanently removes the group and its memberships from TACO. Member accounts and their stored keys stay available.",
+        edit_route="remote_group_edit" if remote else "local_group_edit", destination="user_groups",
+        delete=model.delete, policies=lambda group: DeploymentPolicy.objects.filter(**{field: group}),
+    )
 
 
 def remote_membership_context(request, group, action):

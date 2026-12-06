@@ -299,7 +299,7 @@ def local_user_delete(request, pk):
     return deletion.confirm(
         request, queryset=LocalIdentity.objects.all(), pk=pk, label="local user", subject="username",
         description="This permanently removes the user, their group memberships, and their stored Wi-Fi key from TACO.",
-        edit_route="local_user_edit", destination="local_users", blockers=deletion.local_blockers,
+        edit_route="local_user_edit", destination="local_users", placements=deletion.local_placements,
         delete=deletion.delete_local,
     )
 

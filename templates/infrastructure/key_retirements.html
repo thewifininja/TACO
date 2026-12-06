@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Wi-Fi key retirements · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Wi-Fi key retirements</h1><p class="muted">TACO verifies each removal on the FortiGate before clearing it here.</p></div>
+  <div class="actions">
+    {% if has_failures %}<form method="post">{% csrf_token %}<button class="button primary" type="submit">Retry failed retirements</button></form>{% endif %}
+    <a class="button secondary" href="{% url 'dashboard' %}">Back to Dashboard</a>
+  </div>
+</header>
+<section class="card table-card">
+  <div class="table-scroll" tabindex="0" role="region" aria-label="Pending and failed retirements">
+    <table>
+      <thead><tr><th scope="col">FortiGate</th><th scope="col">VDOM and profile</th><th scope="col">Group and entry</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        {% for job in page %}
+        <tr>
+          <td>{{ job.target.name }}</td><td>{{ job.vdom }} · {{ job.profile }}</td><td>{{ job.group }} · {{ job.entry }}</td>
+          <td><span class="status {{ job.status }}">{{ job.get_status_display }}</span>{% if job.error %}<div class="muted">{{ job.error }}</div>{% endif %}</td>
+        </tr>
+        {% empty %}<tr><td class="muted table-empty" colspan="4">No pending key retirements.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "components/pagination.html" %}
+</section>
+{% endblock %}

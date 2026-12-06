@@ -21,6 +21,7 @@ from directory.sync_schedule import queue_due
 from infrastructure.preview_schedule import process_one as process_preview
 from infrastructure.automatic import process_one as process_automatic_apply
 from infrastructure.removal_alerts import process_one as process_removal_email
+from infrastructure.retirement import process_one as process_retirement
 
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,7 @@ class Command(BaseCommand):
                     if not stopping.is_set() and compact_snapshot():
                         processed = True
                 if role in {"all", "fortigate"}:
-                    for work in (process_preview, process_automatic_apply):
+                    for work in (process_retirement, process_preview, process_automatic_apply):
                         if not stopping.is_set() and work():
                             processed = True
                 if role in {"all", "mail"}:

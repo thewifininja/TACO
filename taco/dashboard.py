@@ -13,7 +13,7 @@ from django.views.decorators.http import require_safe
 
 from directory.membership import application_is_current
 from directory.models import DirectoryConnection, RemoteGroupApply, RemoteUserGroup, SyncRun
-from infrastructure.models import FortiGate, FortiGatePreviewRun, FortiGatePreviewSchedule
+from infrastructure.models import FortiGate, FortiGateKeyRetirement, FortiGatePreviewRun, FortiGatePreviewSchedule
 
 from .views import require_operator
 
@@ -151,5 +151,18 @@ def dashboard(request):
     if request.user.is_superuser:
         profiles, fortigate_review = fortigate_status()
         review.extend(fortigate_review)
+        failures = FortiGateKeyRetirement.objects.filter(status=FortiGateKeyRetirement.Status.FAILED).count()
+        pending = FortiGateKeyRetirement.objects.filter(status=FortiGateKeyRetirement.Status.QUEUED).count()
+        for count, title, detail, status in (
+            (failures, "Key retirement failed", "to review", "failed"),
+            (pending, "Key retirement queued", "awaiting confirmation", "queued"),
+        ):
+            if not count:
+                continue
+            placements = "placement" if count == 1 else "placements"
+            review.append(ReviewItem(
+                title, "FortiGate", f"{count} tracked key {placements} {detail}.",
+                reverse("fortigate_retirements"), "Review retirements", status,
+            ))
     review.sort(key=lambda item: (item.status != "failed", item.title != "Removal batch held"))
     return render(request, "dashboard.html", {"sources": sources, "profiles": profiles, "review": review})

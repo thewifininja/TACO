@@ -24,7 +24,7 @@ def binding(connection_id, external_id):
 def active_identity(connection, external_id):
     run = latest_run(connection)
     if connection.enabled and run is not None and run.status == SyncRun.Status.SUCCEEDED:
-        return run.identities.filter(external_id=external_id, suspended=False).first()
+        return run.identities.managed().filter(external_id=external_id, suspended=False).first()
     return None
 
 
@@ -88,7 +88,7 @@ def issue_missing(connections, operator, *, queue=True):
             skipped += 1
             continue
         existing = RemotePsk.objects.filter(connection=connection)
-        missing = run.identities.filter(suspended=False).exclude(external_id__in=existing.values("external_id"))
+        missing = run.identities.managed().filter(suspended=False).exclude(external_id__in=existing.values("external_id"))
         if not missing.exists():
             continue
         if cipher is None:

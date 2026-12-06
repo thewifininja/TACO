@@ -7,7 +7,7 @@ from credentials import delivery_views, regeneration_views
 from credentials.views import edit_remote_psk, reset_local_psk, reset_remote_psk, reveal_local_psk, reveal_remote_psk
 from directory import group_views, local_views
 from directory import views as directory
-from infrastructure import views as infrastructure
+from infrastructure import retirement_views, views as infrastructure
 from taco.activity import activity
 from taco.dashboard import dashboard
 from taco.views import OperatorLogin, health
@@ -15,6 +15,7 @@ from taco.views import OperatorLogin, health
 urlpatterns = [
     path("", directory.overview, name="directory"),
     path("dashboard/", dashboard, name="dashboard"),
+    path("infrastructure/key-retirements/", retirement_views.retirements, name="fortigate_retirements"),
     path("activity/", activity, name="activity"),
     path("operators/", operators.operators, name="operators"),
     path("operators/new/", operators.operator_edit, name="operator_new"),
@@ -50,6 +51,7 @@ urlpatterns = [
     path("remote-users/keys/<int:pk>/reveal/", reveal_remote_psk, name="reveal_remote_psk"),
     path("remote-users/keys/<int:pk>/send/", delivery_views.manual, {"remote": True}, name="send_remote_psk"),
     path("remote-users/<int:pk>/psk/", edit_remote_psk, name="edit_remote_psk"),
+    path("remote-users/<int:pk>/delete/", directory.delete_remote_user, name="remote_user_delete"),
     path("remote-users/<int:pk>/psk/reset/", reset_remote_psk, name="reset_remote_psk"),
     path("remote-users/", directory.remote_users, name="remote_users"),
     path("directory/connections/add/", directory.add_connection, name="directory_connection_add"),
@@ -73,9 +75,11 @@ urlpatterns = [
     path("user-groups/add/", group_views.add_group, name="group_add"),
     path("user-groups/local/new/", group_views.local_group_edit, name="local_group_new"),
     path("user-groups/local/<int:pk>/", group_views.local_group_edit, name="local_group_edit"),
+    path("user-groups/local/<int:pk>/delete/", group_views.delete_group, name="local_group_delete"),
     path("user-groups/remote/new/", group_views.remote_group_edit, name="remote_group_new"),
     path("user-groups/remote/<int:pk>/membership/", group_views.remote_group_edit, name="remote_group_membership"),
     path("user-groups/remote/<int:pk>/", group_views.remote_group_edit, name="remote_group_edit"),
+    path("user-groups/remote/<int:pk>/delete/", group_views.delete_group, {"remote": True}, name="remote_group_delete"),
     path("local-users/groups/new/", group_views.local_group_edit),
     path("local-users/groups/<int:pk>/", group_views.local_group_edit),
     path("sign-in/", OperatorLogin.as_view(), name="login"),

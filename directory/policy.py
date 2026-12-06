@@ -31,7 +31,7 @@ def evaluate(run, *, group, org_unit, include_descendants, match_mode):
                 pending.extend(descendants)
 
     results = []
-    for identity in run.identities.select_related("org_unit").order_by("email"):
+    for identity in run.identities.managed().select_related("org_unit").order_by("email"):
         if identity.suspended:
             results.append(Match(identity, False, "Workspace account suspended"))
             continue

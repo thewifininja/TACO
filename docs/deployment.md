@@ -245,13 +245,13 @@ As a TACO administrator, open **Remote Users** and select **Generate missing PSK
 
 The token is encrypted in PostgreSQL with `secrets/fortigate_key`. Back up the key separately. For an upgrade, run `./scripts/init-secrets.sh` before starting Compose. Use a FortiGate REST API administrator scoped to the intended VDOM and the minimum permissions for your workflow. [FortiGate API administrator guidance](https://docs.fortinet.com/document/fortigate/7.4.2/administration-guide/940602/using-apis)
 
-### Delete a local user or remote user source
+### Delete users, groups, and sources
 
-System administrators can open an existing record and choose **Delete user** in Local Users or **Delete source** under **Remote User Sources → Edit connection**. The confirmation screen lists what TACO will remove or what prevents deletion.
+System administrators can choose **Delete user** in either user editor, **Delete group** in a group editor, or **Delete source** under **Remote User Sources → Edit connection**. Remote users whose keys cannot be edited also have **Delete user** in their row. The confirmation lists the affected deployment policies and tracked key placements before you approve.
 
-Deleting a local user removes their group memberships, stored Wi-Fi key, and key history. Deleting a named remote source also removes its connection settings, queued sync, imported directory data, mapped groups, and source sync history. Activity records the deletion. The external directory and FortiGate receive no changes from either action.
+Deleting a user removes their TACO memberships and stored Wi-Fi key. A deleted remote account stays excluded from future syncs for that source. The external directory keeps the account. Deleting a group removes its memberships and deployment policies. Its users and stored Wi-Fi keys remain available. Deleting a named remote source removes its connection settings, sync runs and history, imported users, mapped groups, and deployment policies. A source defined in the deployment environment is managed by that deployment.
 
-TACO blocks deletion while it still tracks a FortiGate placement. A running sync, deployment policy mapping, or retained FortiGate removal or first-delivery record can also block source deletion. Disable a linked source to pause future syncs while reviewing its dependencies. The local user editor currently has no action to retire an existing FortiGate placement.
+Approval queues removal of the tracked placements shown in the confirmation. The FortiGate worker checks the recorded scope, ownership and VLAN before acting, then verifies the removal in live inventory. If removal fails, the deleted TACO record stays deleted and **Dashboard → Review retirements** shows the affected FortiGate, profile, entry, and error. Resolve the issue and choose **Retry failed retirements**. TACO records confirmed removals in Activity. Other deployment policies can still apply to users who remain eligible after a group is deleted.
 
 ### Reopen a saved deployment policy
 

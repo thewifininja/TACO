@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import models
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
 
 class SyncRun(models.Model):
@@ -65,6 +65,12 @@ class DirectoryGroup(models.Model):
         return self.email
 
 
+class IdentityQuerySet(models.QuerySet):
+    def managed(self):
+        excluded = RemoteUserExclusion.objects.filter(source=OuterRef("run__source"), external_id=OuterRef("external_id"))
+        return self.filter(~Exists(excluded))
+
+
 class Identity(models.Model):
     run = models.ForeignKey(SyncRun, on_delete=models.CASCADE, related_name="identities")
     external_id = models.CharField(max_length=255)
@@ -73,6 +79,7 @@ class Identity(models.Model):
     suspended = models.BooleanField(default=False)
     org_unit = models.ForeignKey(OrgUnit, on_delete=models.CASCADE)
     groups = models.ManyToManyField(DirectoryGroup, through="Membership")
+    objects = IdentityQuerySet.as_manager()
 
     class Meta:
         constraints = [
@@ -152,6 +159,14 @@ class DirectoryConnection(models.Model):
     @property
     def source(self):
         return self.pk.hex
+
+
+class RemoteUserExclusion(models.Model):
+    source = models.CharField(max_length=32)
+    external_id = models.CharField(max_length=255)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["source", "external_id"], name="unique_remote_user_exclusion")]
 
 
 class RemoteUserGroup(models.Model):

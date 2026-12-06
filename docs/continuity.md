@@ -51,6 +51,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 3. **Activity retention.** Make retention configurable for operator and infrastructure history.
 4. **Directory support.** Add Microsoft Entra ID and nested group membership.
 5. **Live rollout.** Measure a large live directory import, review existing FortiGate policies and capacity before opting profiles into automation, and verify the delivery path with real recipients. The 125,000-user, 10-profile benchmark used synthetic data.
+6. **Guest Wi-Fi desk.** Give reception or school front-office staff access to specific local groups. Let administrators grant guest creation, key reveal, delivery, reset, and retirement separately. Explore default expiration, network access limits, and a simple check-in screen. Enforce group boundaries on the server and record guest access changes in Activity.
 
 ## Progress log
 
@@ -155,6 +156,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Aligned local and remote regeneration actions and added cancellation and opt-in replacement email. | Verified draft and scheduled cancellation in Chrome, manual and automatic FortiGate read-back with mocks, one email after both managed profiles confirmed, and suppression after an address change. A fresh PostgreSQL restore recovered the original administrator and key while omitting job approvals and pending replacement email. |
 | 2026-12-06 | Added administrator-only deletion for local users and named remote sources. | Verified confirmed cleanup and dependency blocking with dummy records on SQLite and PostgreSQL. Deletion performs no provider writes. A separate, verified FortiGate placement retirement workflow is still needed for deployed local keys. |
 | 2026-12-06 | Aligned local and remote user editors. | The editors share inline Wi-Fi key controls and collapsible forms. Verified responsive layouts, key reveal and hide, constraint saving, and the separate deletion confirmation using dummy users in Chromium. |
+| 2026-12-06 | Extended deletion to both user types, both group types, and named sources. | A confirmed deletion queues retirement of tracked FortiGate keys, preserves removal history, and surfaces failed retirements for retry from the Dashboard. Remote user exclusions persist across syncs. Verified with dummy records and simulated FortiGate inventory and errors. |
 
 ## Workstation development
 

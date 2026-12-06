@@ -276,7 +276,7 @@ def remote_users(request):
         .order_by().values("source").annotate(latest=Max("pk")).values("latest")
     )
     identities = (
-        Identity.objects.filter(run_id__in=revisions)
+        Identity.objects.managed().filter(run_id__in=revisions)
         .select_related("run", "org_unit").prefetch_related("groups").order_by("email", "pk")
     )
     filters = OperatorListFilter(request.GET, placeholder="Search users, OUs, and groups", search_name="q", columns=[
@@ -434,6 +434,27 @@ def delete_connection(request, pk):
         label="remote user source", subject="name",
         description=("This permanently removes this source, its sync history, imported users, mapped groups, "
                      "and stored Wi-Fi keys from TACO. Your external directory is unaffected."),
-        edit_route="directory_connection_edit", destination="directory", blockers=deletion.source_blockers,
-        delete=deletion.delete_source,
+        edit_route="directory_connection_edit", destination="directory", placements=deletion.source_placements,
+        policies=deletion.source_policies, delete=deletion.delete_source,
+    )
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def delete_remote_user(request, pk):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    identities = Identity.objects.managed().select_related("run")
+    identity = get_object_or_404(identities, pk=pk)
+    source = identity.run.source
+    source_id = deletion.source_connection_id(source)
+    source_url_value = f"{reverse('remote_users')}?source={source if source_id else 'builtin'}"
+    return deletion.confirm(
+        request, queryset=identities, pk=pk, label="remote user", subject="email",
+        description=("This removes the user's Wi-Fi key and TACO group memberships. Future syncs will keep this account "
+                     "out of TACO. The account in the external directory is unaffected."),
+        cancel_url=source_url_value, destination=lambda _: source_url_value, source_id=source_id,
+        placements=deletion.remote_placements, delete=deletion.delete_remote,
     )

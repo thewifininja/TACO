@@ -1,12 +1,23 @@
+from contextlib import nullcontext
+from hashlib import sha256
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
 
 from accounts.models import OperatorActivity
-from credentials.models import LocalPsk, PskEvent, RemotePsk, RemotePskReveal
-from infrastructure.models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement
+from credentials import remote_psk
+from credentials.models import LocalPsk, PskDelivery, PskEvent, RemotePsk, RemotePskReveal
+from infrastructure import retirement
+from infrastructure.fortigate import DiscoveryError
+from infrastructure.models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyRetirement
 
-from .models import DirectoryConnection, LocalGroup, LocalIdentity, RemoteGroupApply, RemoteGroupMember, RemoteUserGroup, SyncRun
+from .membership import reconcile_source_memberships
+from .models import (
+    DirectoryConnection, LocalGroup, LocalIdentity, RemoteGroupApply, RemoteGroupMember, RemoteGroupRule,
+    RemoteUserExclusion, RemoteUserGroup, SyncRun,
+)
 from .providers import MockWorkspace
 from .sync import save_snapshot
 
@@ -17,7 +28,7 @@ class DirectoryDeletionTests(TestCase):
         cls.admin = get_user_model().objects.create_superuser("admin")
         cls.operator = get_user_model().objects.create_user("operator", is_staff=True)
         cls.local = LocalIdentity.objects.create(username="local", display_name="Local User")
-        cls.local_key = LocalPsk.objects.create(identity=cls.local, ciphertext=b"dummy")
+        cls.local_key = LocalPsk.objects.create(identity=cls.local, ciphertext=b"dummy", key_fingerprint=sha256(bytes(32)).hexdigest())
         cls.source = DirectoryConnection.objects.create(name="Sample", provider="mock", encrypted_key=b"")
         cls.target = FortiGate.objects.create(name="Lab", origin="https://lab.example.test", vdom="root", profile="profile")
 
@@ -26,6 +37,19 @@ class DirectoryDeletionTests(TestCase):
         self.local_url = reverse("local_user_delete", args=[self.local.pk])
         self.source_url = reverse("directory_connection_delete", args=[self.source.pk])
 
+    def approve(self, url):
+        return self.client.post(url, {"approval": self.client.get(url).context["approval"]})
+
+    def placement(self, **kwargs):
+        return FortiGateKeyPlacement.objects.create(
+            target=self.target, origin=self.target.origin, vdom="root", profile="profile", group="Guest",
+            entry="local", vlan=10, **kwargs,
+        )
+
+    def inventory(self, names, *, vlan=10):
+        group = {"name": "Guest", "vlan": vlan, "key_names": names, "key_count": len(names)}
+        return {"profiles": [{"name": "profile", "groups": [group]}]}
+
     def test_confirmation_is_read_only_and_deletes_local_user_and_key(self):
         group = LocalGroup.objects.create(name="Guest")
         self.local.groups.add(group)
@@ -33,20 +57,56 @@ class DirectoryDeletionTests(TestCase):
         self.assertContains(self.client.get(reverse("local_user_edit", args=[self.local.pk])), self.local_url)
         self.assertContains(self.client.get(self.local_url), "Delete local user")
         self.assertTrue(LocalIdentity.objects.filter(pk=self.local.pk).exists())
-        self.assertRedirects(self.client.post(self.local_url), reverse("local_users"))
+        self.assertRedirects(self.approve(self.local_url), reverse("local_users"))
         self.assertFalse(LocalIdentity.objects.filter(pk=self.local.pk).exists())
         self.assertFalse(LocalPsk.objects.filter(pk=self.local_key.pk).exists())
         self.assertTrue(LocalGroup.objects.filter(pk=group.pk).exists())
         self.assertTrue(OperatorActivity.objects.filter(operator=self.admin, action="Local user deleted").exists())
 
-    def test_managed_local_key_blocks_deletion(self):
-        placement = FortiGateKeyPlacement.objects.create(
-            target=self.target, origin=self.target.origin, vdom="root", profile="profile", group="Guest", entry="local",
-            local_key=self.local_key, vlan=10,
-        )
-        self.assertContains(self.client.post(self.local_url), "still tracks", status_code=409)
-        self.assertTrue(LocalIdentity.objects.filter(pk=self.local.pk).exists())
-        self.assertTrue(FortiGateKeyPlacement.objects.filter(pk=placement.pk).exists())
+    def test_confirmed_user_deletion_queues_retirement_and_worker_verifies_exact_removal(self):
+        stale = self.client.get(self.local_url).context["approval"]
+        placement = self.placement(local_key=self.local_key)
+        self.assertContains(self.client.post(self.local_url, {"approval": stale}), "deployment changed", status_code=409)
+        self.assertContains(self.client.get(self.local_url), "1 tracked Wi-Fi key placement")
+        self.assertRedirects(self.approve(self.local_url), reverse("local_users"))
+        self.assertFalse(LocalIdentity.objects.filter(pk=self.local.pk).exists())
+        self.assertFalse(FortiGateKeyPlacement.objects.filter(pk=placement.pk).exists())
+        self.assertTrue(FortiGateKeyRetirement.objects.filter(status="queued", entry="local").exists())
+        with (
+            patch.object(retirement, "profile_request", side_effect=[self.inventory(["local", "neighbor"]), self.inventory(["neighbor"])]),
+            patch.object(retirement, "fortigate_access", return_value=nullcontext(("dummy-token", None))),
+            patch.object(retirement, "remove_keys_from_profile") as remove,
+        ):
+            self.assertTrue(retirement.process_one())
+        remove.assert_called_once_with(self.target.origin, "root", "dummy-token", None, "profile", [("Guest", "local")],
+                                       skip_certificate_validation=False)
+        self.assertFalse(FortiGateKeyRetirement.objects.exists())
+        self.assertTrue(FortiGateKeyRemoval.objects.filter(entry="local", operator=self.admin).exists())
+
+    def test_failed_retirement_appears_on_dashboard_and_can_be_retried(self):
+        self.placement(local_key=self.local_key)
+        self.approve(self.local_url)
+        with patch.object(retirement, "profile_request", side_effect=DiscoveryError("Controller unreachable.")):
+            self.assertTrue(retirement.process_one())
+        dashboard = self.client.get(reverse("dashboard"))
+        self.assertContains(dashboard, "Key retirement failed")
+        url = reverse("fortigate_retirements")
+        self.assertContains(self.client.get(url), "Controller unreachable.")
+        self.assertRedirects(self.client.post(url), url)
+        with patch.object(retirement, "profile_request", return_value=self.inventory(["neighbor"])), \
+                patch.object(retirement, "remove_keys_from_profile") as remove:
+            self.assertTrue(retirement.process_one())
+        remove.assert_not_called()
+        self.assertNotContains(self.client.get(reverse("dashboard")), "Key retirement failed")
+
+    def test_mismatched_ownership_does_not_write_to_fortigate(self):
+        self.placement(local_key=self.local_key)
+        self.approve(self.local_url)
+        with patch.object(retirement, "profile_request", return_value=self.inventory(["local"], vlan=11)), \
+                patch.object(retirement, "remove_keys_from_profile") as remove:
+            self.assertTrue(retirement.process_one())
+        remove.assert_not_called()
+        self.assertEqual(FortiGateKeyRetirement.objects.get().status, "failed")
 
     def test_source_deletion_removes_only_its_data(self):
         run = SyncRun.objects.create(source=self.source.source, status=SyncRun.Status.SUCCEEDED)
@@ -64,25 +124,87 @@ class DirectoryDeletionTests(TestCase):
         self.assertContains(self.client.get(reverse("directory_connection_edit", args=[self.source.pk])), self.source_url)
         self.assertContains(self.client.get(self.source_url), "Delete remote user source")
         self.assertTrue(DirectoryConnection.objects.filter(pk=self.source.pk).exists())
-        self.assertRedirects(self.client.post(self.source_url), reverse("directory"))
+        self.assertRedirects(self.approve(self.source_url), reverse("directory"))
         self.assertFalse(DirectoryConnection.objects.filter(pk=self.source.pk).exists())
         self.assertFalse(SyncRun.objects.filter(pk__in=[run.pk, queued.pk]).exists())
         self.assertFalse(RemotePsk.objects.filter(pk=key.pk).exists())
         self.assertTrue(other.identities.exists())
         self.assertTrue(OperatorActivity.objects.filter(operator=self.admin, action="Remote user source deleted").exists())
 
-    def test_source_dependencies_are_enforced_on_post(self):
+    def test_source_deletion_removes_policies_and_runs_and_retains_history(self):
         group = RemoteUserGroup.objects.create(connection=self.source, name="Mapped users")
-        DeploymentPolicy.objects.create(
+        policy = DeploymentPolicy.objects.create(
             name="Guest policy", target=self.target, remote_group=group, vlan=10,
             group_limit=10, max_profile_groups=10, max_profile_keys=100,
         )
         SyncRun.objects.create(source=self.source.source, status=SyncRun.Status.RUNNING)
-        response = self.client.post(self.source_url)
-        self.assertContains(response, "A FortiGate deployment policy", status_code=409)
-        self.assertContains(response, "A directory sync is running", status_code=409)
-        self.assertTrue(DirectoryConnection.objects.filter(pk=self.source.pk).exists())
-        self.assertTrue(RemoteUserGroup.objects.filter(pk=group.pk).exists())
+        key = RemotePsk.objects.create(connection=self.source, external_id="remote", ciphertext=b"dummy")
+        self.placement(remote_key=key, policy=policy)
+        prior_removal = FortiGateKeyRemoval.objects.create(
+            target=self.target, policy=policy, remote_key=key, origin=self.target.origin, vdom="root",
+            profile="profile", group="Guest", entry="prior", vlan=10,
+        )
+        delivery = PskDelivery.objects.create(first_remote_key=key, revision=1, recipient="guest@example.test")
+        self.assertContains(self.client.get(self.source_url), "1 linked deployment policy")
+        self.assertRedirects(self.approve(self.source_url), reverse("directory"))
+        self.assertFalse(DeploymentPolicy.objects.filter(pk=policy.pk).exists())
+        self.assertFalse(SyncRun.objects.filter(source=self.source.source).exists())
+        prior_removal.refresh_from_db()
+        delivery.refresh_from_db()
+        self.assertIsNone(prior_removal.policy)
+        self.assertIsNone(prior_removal.remote_key)
+        self.assertEqual(delivery.status, "canceled")
+        self.assertTrue(FortiGateKeyRetirement.objects.filter(entry="local").exists())
+
+    def test_delete_remote_user_excludes_future_syncs_and_preserves_other_sources(self):
+        run = SyncRun.objects.create(source=self.source.source, status=SyncRun.Status.SUCCEEDED)
+        save_snapshot(run, MockWorkspace().fetch_snapshot())
+        identity = run.identities.filter(suspended=False).first()
+        group = RemoteUserGroup.objects.create(connection=self.source, name="Mapped users")
+        RemoteGroupMember.objects.create(group=group, identity=identity)
+        key = RemotePsk.objects.create(connection=self.source, external_id=identity.external_id, ciphertext=b"dummy")
+        self.placement(remote_key=key)
+        url = reverse("remote_user_delete", args=[identity.pk])
+        self.assertContains(self.client.get(reverse("edit_remote_psk", args=[identity.pk])), url)
+        self.assertRedirects(self.approve(url), f"{reverse('remote_users')}?source={self.source.source}")
+        next_run = SyncRun.objects.create(source=self.source.source, status=SyncRun.Status.SUCCEEDED)
+        save_snapshot(next_run, MockWorkspace().fetch_snapshot())
+        self.assertTrue(next_run.identities.filter(external_id=identity.external_id).exists())
+        self.assertFalse(next_run.identities.managed().filter(external_id=identity.external_id).exists())
+        self.assertFalse(group.members.exists())
+        self.assertIsNone(remote_psk.active_identity(self.source, identity.external_id))
+        self.assertFalse(RemotePsk.objects.filter(pk=key.pk).exists())
+        self.assertTrue(FortiGateKeyRetirement.objects.filter(entry="local").exists())
+        self.assertTrue(RemoteUserExclusion.objects.filter(source=self.source.source).exists())
+        root_ou = next_run.org_units.get(parent=None)
+        RemoteGroupRule.objects.create(group=group, source_ou_id=root_ou.external_id, include_descendants=True)
+        self.assertTrue(reconcile_source_memberships(self.source, next_run))
+        self.assertFalse(group.members.filter(identity__external_id=identity.external_id).exists())
+        with patch.object(remote_psk, "load_key", return_value=bytes(32)):
+            issued, _ = remote_psk.issue_missing(DirectoryConnection.objects.filter(pk=self.source.pk), self.admin)
+        self.assertGreater(issued, 0)
+        self.assertFalse(RemotePsk.objects.filter(connection=self.source, external_id=identity.external_id).exists())
+        other = SyncRun.objects.create(source="mock", status=SyncRun.Status.SUCCEEDED)
+        save_snapshot(other, MockWorkspace().fetch_snapshot())
+        self.assertTrue(other.identities.managed().filter(external_id=identity.external_id).exists())
+
+    def test_group_deletion_clears_policy_but_leaves_members_and_their_credentials(self):
+        local_group = LocalGroup.objects.create(name="Guest")
+        remote_group = RemoteUserGroup.objects.create(connection=self.source, name="Remote guest")
+        self.local.groups.add(local_group)
+        policy = DeploymentPolicy.objects.create(
+            name="Guest policy", target=self.target, local_group=local_group, vlan=10,
+            group_limit=10, max_profile_groups=10, max_profile_keys=100,
+        )
+        self.placement(local_key=self.local_key, policy=policy)
+        for kind, group in [("local", local_group), ("remote", remote_group)]:
+            url = reverse(f"{kind}_group_delete", args=[group.pk])
+            self.assertContains(self.client.get(reverse(f"{kind}_group_edit", args=[group.pk])), url)
+            self.assertRedirects(self.approve(url), reverse("user_groups"))
+            self.assertFalse(type(group).objects.filter(pk=group.pk).exists())
+        self.assertTrue(LocalPsk.objects.filter(pk=self.local_key.pk).exists())
+        self.assertFalse(DeploymentPolicy.objects.filter(pk=policy.pk).exists())
+        self.assertTrue(FortiGateKeyRetirement.objects.filter(entry="local").exists())
 
     def test_administrator_and_csrf_are_required(self):
         for url in [self.local_url, self.source_url]:
