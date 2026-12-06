@@ -159,6 +159,14 @@ Scoped operators land on the first user list they can access. The eye reveals an
 
 Administrators can review operator account changes, key reveals, and individual resets in **Activity**. Entries show the actor, time, and target.
 
+### Regenerate keys in bulk
+
+In **Local Users**, select users and open **Bulk edit → Preview key regeneration**. Local replacements use the generation settings on the bulk edit page. In **Remote Users**, select individual keyed users and choose **Preview regeneration**. When a remote list spans multiple pages, **Preview all matching keys** includes every match for the current search and filters. Remote replacements use each source’s saved generation settings.
+
+Review the affected users and confirm the replacement. Choose **Approve and run now**, or enter a future date and time and choose **Approve and schedule**. A one-off run uses the browser’s local time. The worker rechecks the approved users and key revisions before replacing keys. A changed selection or invalid source puts the entire job in **Needs review** so an administrator can create a fresh preview. Review, cancel, and track jobs under **Key regeneration jobs** from either user list.
+
+Regeneration saves replacements in TACO and queues the normal FortiGate preview for affected profiles. Deployment follows each profile’s manual approval and opt-in automation settings. The regeneration job sends no emails.
+
 ## SMTP and removal approval alerts
 
 Open **Settings → Email** and enter the SMTP host, port, connection security, sender, and administrator recipient addresses. Match the relay's TLS mode. A relay configured for STARTTLS on port 587 requires **STARTTLS** in TACO. Use **TLS from connection start** for implicit TLS. Enter SMTP credentials if required. TACO encrypts the SMTP password using a key derived from the deployment's Django secret. Preserve that secret with the other recovery files.

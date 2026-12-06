@@ -1,0 +1,135 @@
+from datetime import UTC
+
+from django import forms
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_POST, require_safe
+
+from accounts.operators import require_administrator
+from directory import local_bulk
+
+from . import regeneration
+from .forms import PskGenerationSettingsForm
+from .models import PskRegeneration
+
+
+class ApprovalForm(forms.Form):
+    confirm = forms.BooleanField(label="I approve replacing the keys in this preview")
+    run_at = forms.CharField(
+        label="Run at", required=False, max_length=32,
+        widget=forms.DateTimeInput(attrs={"type": "datetime-local", "step": "60"}),
+    )
+    run_at_iso = forms.CharField(required=False, max_length=40, widget=forms.HiddenInput)
+
+    def clean(self):
+        data = super().clean()
+        if self.data.get("action") != "schedule":
+            return data
+        try:
+            when = parse_datetime(data.get("run_at_iso") or data.get("run_at") or "")
+        except ValueError:
+            when = None
+        if when is None:
+            self.add_error("run_at", "Enter the date and time for this one-off run.")
+        else:
+            if timezone.is_naive(when):
+                when = when.replace(tzinfo=UTC)
+            if when <= timezone.now():
+                self.add_error("run_at", "Choose a time in the future.")
+            else:
+                data["run_at"] = when
+        return data
+
+
+@login_required
+@never_cache
+@require_POST
+def preview(request, kind):
+    require_administrator(request)
+    if kind == PskRegeneration.Kind.LOCAL:
+        return_to = "local_users"
+        try:
+            reviewed = local_bulk.read_selection(request.POST.get("selection", ""), request.user)
+            rules = PskGenerationSettingsForm(request.POST, prefix="bulk-psk")
+            if not rules.is_valid():
+                messages.error(request, "Review the key generation settings and select the users again.")
+                return redirect(return_to)
+            job = regeneration.create_local_preview(request.user, reviewed, rules.cleaned_data)
+        except (local_bulk.BulkEditError, regeneration.RegenerationError) as error:
+            messages.error(request, str(error))
+            return redirect(return_to)
+    else:
+        try:
+            field = forms.IntegerField(min_value=1, max_value=2**63 - 1)
+            keys = {field.clean(key) for key in request.POST.getlist("keys")}
+            job = regeneration.create_remote_preview(request.user, keys)
+        except (forms.ValidationError, regeneration.RegenerationError) as error:
+            message = str(error) if isinstance(error, regeneration.RegenerationError) else "Select valid remote users."
+            messages.error(request, message)
+            return redirect("remote_users")
+    return redirect("psk_regeneration_job", pk=job.pk)
+
+
+@login_required
+@never_cache
+@require_safe
+def jobs(request):
+    require_administrator(request)
+    queryset = PskRegeneration.objects.filter(
+        ~Q(status=PskRegeneration.Status.DRAFT) | Q(created_by=request.user),
+    ).defer("plan").order_by("-created_at", "-pk")
+    return render(request, "credentials/regeneration_jobs.html", {
+        "page": Paginator(queryset, 25).get_page(request.GET.get("page")),
+    })
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def job(request, pk):
+    require_administrator(request)
+    action = request.POST.get("action")
+    form = ApprovalForm(request.POST if action in {"run", "schedule"} else None)
+    if request.method == "POST":
+        with transaction.atomic():
+            current = get_object_or_404(PskRegeneration.objects.select_for_update(), pk=pk)
+            if action == "cancel" and current.status == PskRegeneration.Status.PENDING:
+                current.status = PskRegeneration.Status.CANCELED
+                current.finished_at = timezone.now()
+                current.save(update_fields=["status", "finished_at"])
+                regeneration.audit(current, "Bulk Wi-Fi key regeneration canceled", operator=request.user)
+            elif action in {"run", "schedule"} and current.status == PskRegeneration.Status.DRAFT:
+                if current.created_by_id != request.user.pk:
+                    raise PermissionDenied
+                if form.is_valid():
+                    now = timezone.now()
+                    current.status = PskRegeneration.Status.PENDING
+                    current.approved_at = now
+                    current.run_at = form.cleaned_data["run_at"] if action == "schedule" else now
+                    current.save(update_fields=["status", "approved_at", "run_at"])
+                    event = "Bulk Wi-Fi key regeneration scheduled" if action == "schedule" else "Bulk Wi-Fi key regeneration approved"
+                    regeneration.audit(current, event, operator=request.user)
+                else:
+                    return render_job(request, current, form)
+        return redirect("psk_regeneration_job", pk=pk)
+    current = get_object_or_404(PskRegeneration, pk=pk)
+    if current.status == PskRegeneration.Status.DRAFT and current.created_by_id != request.user.pk:
+        raise PermissionDenied
+    return render_job(request, current, form)
+
+
+def render_job(request, job, form):
+    targets = job.plan["targets"]
+    skipped = job.plan["skipped"]
+    return render(request, "credentials/regeneration_job.html", {
+        "job": job, "form": form, "target_count": len(targets), "skipped_count": len(skipped),
+        "page": Paginator(targets + skipped, 50).get_page(request.GET.get("page")),
+    })

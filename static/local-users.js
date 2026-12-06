@@ -1,27 +1,37 @@
-if (document.getElementById("local-user-selection")) {
+const selectionForm = document.querySelector("[data-bulk-selection]");
+
+if (selectionForm) {
   const selectAll = document.querySelector("[data-select-all]");
-  const selectionForm = document.getElementById("local-user-selection");
-  const rows = [...document.querySelectorAll('input[name="users"][form="local-user-selection"]')];
-  const bulkEdit = selectionForm.querySelector("button");
+  const rows = [...selectionForm.elements].filter((input) => input.hasAttribute("data-select-row"));
+  const submit = selectionForm.querySelector("button");
+  const label = submit.textContent;
 
   function updateSelection() {
     const count = rows.filter((row) => row.checked).length;
-    selectAll.checked = count === rows.length;
-    selectAll.indeterminate = count > 0 && count < rows.length;
-    bulkEdit.disabled = count === 0;
-    bulkEdit.textContent = count ? `Bulk edit (${count})` : "Bulk edit";
+    if (selectAll) {
+      selectAll.checked = rows.length > 0 && count === rows.length;
+      selectAll.indeterminate = count > 0 && count < rows.length;
+    }
+    submit.disabled = count === 0;
+    submit.textContent = count ? `${label} (${count})` : label;
   }
 
-  selectAll.addEventListener("change", () => {
-    rows.forEach((row) => { row.checked = selectAll.checked; });
-    updateSelection();
-  });
+  if (selectAll && rows.length) {
+    selectAll.addEventListener("change", () => {
+      rows.forEach((row) => { row.checked = selectAll.checked; });
+      updateSelection();
+    });
+    selectAll.hidden = false;
+  }
   rows.forEach((row) => row.addEventListener("change", updateSelection));
-  selectAll.hidden = false;
   window.addEventListener("pageshow", updateSelection);
   updateSelection();
-  selectionForm.addEventListener("formdata", ({ formData }) => {
-    formData.delete("users");
-    formData.set("selected_ids", rows.filter((row) => row.checked).map((row) => row.value).join(","));
-  });
+
+  const csvField = selectionForm.dataset.selectionCsv;
+  if (csvField && rows.length) {
+    selectionForm.addEventListener("formdata", ({ formData }) => {
+      formData.delete(rows[0].name);
+      formData.set(csvField, rows.filter((row) => row.checked).map((row) => row.value).join(","));
+    });
+  }
 }

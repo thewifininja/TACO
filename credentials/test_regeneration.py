@@ -1,0 +1,155 @@
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from directory.local_bulk import sign_selection
+from directory.models import DirectoryConnection, Identity, LocalGroup, LocalIdentity, OrgUnit, SyncRun
+from infrastructure.models import DeploymentPolicy, FortiGate, FortiGatePreviewSchedule
+
+from . import psk, regeneration, remote_psk
+from .models import LocalPsk, PskEvent, PskRegeneration, RemotePsk
+
+
+class RegenerationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = get_user_model().objects.create_superuser("key-admin")
+        cls.operator = get_user_model().objects.create_user("operator", is_staff=True)
+
+    def setUp(self):
+        temporary = self.enterContext(TemporaryDirectory())
+        key = Path(temporary) / "psk.key"
+        key.write_text("2a" * 32)
+        self.enterContext(self.settings(PSK_KEY_FILE=key))
+        self.client.force_login(self.admin)
+
+    def local_key(self, name):
+        user = LocalIdentity.objects.create(username=name, display_name=name)
+        psk.save(user.pk, self.admin, "original-local-key", PskEvent.Action.MANUAL, 0)
+        return user
+
+    def local_preview(self, *users):
+        response = self.client.post(reverse("preview_local_regeneration"), {
+            "selection": sign_selection(users, self.admin),
+            "bulk-psk-generation_style": "characters",
+            "bulk-psk-minimum": "24", "bulk-psk-maximum": "24",
+            "bulk-psk-character_sets": ["lower", "digits"],
+        })
+        job = PskRegeneration.objects.latest("created_at")
+        self.assertRedirects(response, reverse("psk_regeneration_job", args=[job.pk]))
+        return job
+
+    def remote_key(self, source, name):
+        run = SyncRun.objects.filter(source=source.source).last()
+        if not run:
+            run = SyncRun.objects.create(source=source.source, status=SyncRun.Status.SUCCEEDED)
+        ou, _ = OrgUnit.objects.get_or_create(run=run, external_id="root", path="/")
+        identity = Identity.objects.create(
+            run=run, external_id=name, email=f"{name}@example.test", display_name=name, org_unit=ou,
+        )
+        remote_psk.save(source.pk, identity.external_id, self.admin, "original-remote-key", PskEvent.Action.MANUAL, 0)
+        return RemotePsk.objects.get(connection=source, external_id=name)
+
+    def test_local_schedule_uses_the_approved_selection_once(self):
+        user = self.local_key("eligible")
+        skipped = self.local_key("disabled")
+        LocalIdentity.objects.filter(pk=skipped.pk).update(enabled=False)
+        skipped.refresh_from_db()
+        group = LocalGroup.objects.create(name="Visitors")
+        user.groups.add(group)
+        target = FortiGate.objects.create(name="Lab", origin="https://gate.example.test", vdom="root", profile="Guest")
+        DeploymentPolicy.objects.create(
+            target=target, origin=target.origin, vdom=target.vdom, profile=target.profile,
+            name="Guests", local_group=group, vlan=217, group_limit=20, max_profile_groups=10, max_profile_keys=200,
+        )
+        job = self.local_preview(user, skipped)
+        url = reverse("psk_regeneration_job", args=[job.pk])
+        response = self.client.get(url)
+        self.assertContains(response, "eligible")
+        self.assertContains(response, "Disabled")
+        self.assertNotContains(response, "original-local-key")
+        self.assertFalse(regeneration.process_one())
+        self.assertEqual(self.client.post(url, {"action": "run"}).status_code, 200)
+        job.refresh_from_db()
+        self.assertEqual(job.status, PskRegeneration.Status.DRAFT)
+        when = timezone.now() + timedelta(days=1)
+        response = self.client.post(url, {"action": "schedule", "confirm": "on", "run_at_iso": when.isoformat()})
+        self.assertRedirects(response, url)
+        job.refresh_from_db()
+        self.assertEqual(job.run_at, when)
+        self.assertFalse(regeneration.process_one())
+        PskRegeneration.objects.filter(pk=job.pk).update(run_at=timezone.now() - timedelta(seconds=1))
+        self.assertTrue(regeneration.process_one())
+        self.assertFalse(regeneration.process_one())
+        job.refresh_from_db()
+        self.assertEqual(job.status, PskRegeneration.Status.SUCCEEDED)
+        key = LocalPsk.objects.get(identity=user)
+        self.assertEqual(key.revision, 2)
+        self.assertEqual(len(psk.decrypt_local(key)), 24)
+        self.assertNotEqual(psk.decrypt_local(key), "original-local-key")
+        self.assertEqual(LocalPsk.objects.get(identity=skipped).revision, 1)
+        self.assertIsNotNone(FortiGatePreviewSchedule.objects.get(target=target).change_pending_at)
+
+    def test_job_blocks_all_writes_if_one_approved_key_changes(self):
+        first, second = self.local_key("first"), self.local_key("second")
+        job = self.local_preview(first, second)
+        url = reverse("psk_regeneration_job", args=[job.pk])
+        self.client.post(url, {"action": "run", "confirm": "on"})
+        psk.save(second.pk, self.admin, "updated-before-run", PskEvent.Action.MANUAL, 1)
+        self.assertTrue(regeneration.process_one())
+        job.refresh_from_db()
+        self.assertEqual(job.status, PskRegeneration.Status.BLOCKED)
+        self.assertEqual(LocalPsk.objects.get(identity=first).revision, 1)
+        self.assertEqual(psk.decrypt_local(LocalPsk.objects.get(identity=second)), "updated-before-run")
+
+    def test_remote_filters_and_new_equivalent_snapshot_keep_the_same_identity(self):
+        source = DirectoryConnection.objects.create(name="Workspace")
+        key = self.remote_key(source, "selected")
+        other = self.remote_key(source, "other")
+        response = self.client.post(reverse("remote_users") + "?q=selected", {"action": "preview_regeneration"})
+        job = PskRegeneration.objects.get()
+        url = reverse("psk_regeneration_job", args=[job.pk])
+        self.assertRedirects(response, url)
+        self.assertEqual([target["key"] for target in job.plan["targets"]], [key.pk])
+        self.client.post(url, {"action": "run", "confirm": "on"})
+        run = SyncRun.objects.create(source=source.source, status=SyncRun.Status.SUCCEEDED)
+        ou = OrgUnit.objects.create(run=run, external_id="root", path="/")
+        Identity.objects.create(
+            run=run, external_id="selected", display_name="selected", email="selected@example.test", org_unit=ou,
+        )
+        self.assertTrue(regeneration.process_one())
+        key.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual((key.revision, other.revision), (2, 1))
+        self.assertNotEqual(remote_psk.decrypt(key), "original-remote-key")
+
+    def test_canceled_jobs_never_run_and_operators_cannot_approve(self):
+        user = self.local_key("eligible")
+        job = self.local_preview(user)
+        url = reverse("psk_regeneration_job", args=[job.pk])
+        self.client.force_login(self.operator)
+        self.assertEqual(self.client.post(url, {"action": "run", "confirm": "on"}).status_code, 403)
+        self.client.force_login(self.admin)
+        self.client.post(url, {"action": "run", "confirm": "on"})
+        self.client.post(url, {"action": "cancel"})
+        self.assertFalse(regeneration.process_one())
+        job.refresh_from_db()
+        self.assertEqual(job.status, PskRegeneration.Status.CANCELED)
+        self.assertEqual(LocalPsk.objects.get(identity=user).revision, 1)
+
+    def test_remote_job_requires_ready_source_and_current_approval(self):
+        source = DirectoryConnection.objects.create(name="Workspace")
+        key = self.remote_key(source, "selected")
+        self.client.post(reverse("preview_remote_regeneration"), {"keys": [key.pk]})
+        job = PskRegeneration.objects.get()
+        self.client.post(reverse("psk_regeneration_job", args=[job.pk]), {"action": "run", "confirm": "on"})
+        DirectoryConnection.objects.filter(pk=source.pk).update(psk_generation_settings={"minimum": 16})
+        self.assertTrue(regeneration.process_one())
+        self.assertEqual(RemotePsk.objects.get(pk=key.pk).revision, 1)
+        job.refresh_from_db()
+        self.assertEqual(job.status, PskRegeneration.Status.BLOCKED)

@@ -8,7 +8,8 @@ from django.urls import reverse
 
 from directory.models import LocalIdentity
 
-from .models import LocalPsk, PskEvent
+from . import regeneration
+from .models import LocalPsk, PskEvent, PskRegeneration
 
 
 class LocalPskTests(TestCase):
@@ -299,14 +300,22 @@ class LocalPskTests(TestCase):
         self.assertEqual(LocalPsk.objects.get(identity=self.identity).revision, 1)
         self.assertEqual(LocalPsk.objects.get(identity=other).revision, 1)
         self.assertFalse(LocalPsk.objects.filter(identity=disabled).exists())
-        data["replace"] = "on"
-        stale = self.client.post(bulk, data)
-        self.assertContains(stale, "status or key changed")
+        preview_url = reverse("preview_local_regeneration")
+        stale = self.client.post(preview_url, data, follow=True)
+        self.assertContains(stale, "A selected user or key changed.")
         self.assertEqual(PskEvent.objects.count(), 2)
 
         review = self.client.post(bulk, {"action": "review", "users": users})
         data["selection"] = review.context["selection"]
-        self.assertRedirects(self.client.post(bulk, data), reverse("local_users"))
+        legacy = self.client.post(bulk, {**data, "replace": "on"}, follow=True)
+        self.assertContains(legacy, "Use Preview key regeneration")
+        self.assertCountEqual(LocalPsk.objects.values_list("revision", flat=True), [1, 1])
+        response = self.client.post(preview_url, data)
+        job = PskRegeneration.objects.get()
+        job_url = reverse("psk_regeneration_job", args=[job.pk])
+        self.assertRedirects(response, job_url)
+        self.assertRedirects(self.client.post(job_url, {"action": "run", "confirm": "on"}), job_url)
+        self.assertTrue(regeneration.process_one())
         self.assertCountEqual(LocalPsk.objects.values_list("revision", flat=True), [2, 2])
         self.assertEqual(PskEvent.objects.count(), 4)
 

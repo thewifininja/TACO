@@ -124,6 +124,33 @@ class PskDeliverySettings(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class PskRegeneration(models.Model):
+    class Kind(models.TextChoices):
+        LOCAL = "local", "Local users"
+        REMOTE = "remote", "Remote users"
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Awaiting approval"
+        PENDING = "pending", "Scheduled"
+        SUCCEEDED = "succeeded", "Completed"
+        BLOCKED = "blocked", "Needs review"
+        CANCELED = "canceled", "Canceled"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    kind = models.CharField(max_length=6, choices=Kind.choices)
+    status = models.CharField(max_length=9, choices=Status.choices, default=Status.DRAFT)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(default=timezone.now)
+    approved_at = models.DateTimeField(null=True)
+    run_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
+    plan = models.JSONField()
+    error = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "run_at"])]
+
+
 class PskDelivery(models.Model):
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"

@@ -9,6 +9,7 @@ from django.db import OperationalError, connections
 from accounts.backups import process_one as process_backup
 from accounts.models import BackupSettings
 from credentials.delivery import process_one as process_key_email
+from credentials.regeneration import process_one as process_regeneration
 
 from directory.connections import ManagedDirectory
 from directory.models import DirectoryConnection
@@ -66,6 +67,8 @@ class Command(BaseCommand):
                             break
                         if process_one(ManagedDirectory(source), source=source.hex):
                             processed = True
+                    if not stopping.is_set() and process_regeneration():
+                        processed = True
                     if not stopping.is_set() and compact_snapshot():
                         processed = True
                 if role in {"all", "fortigate"}:

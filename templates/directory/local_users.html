@@ -5,6 +5,7 @@
 <header class="page-heading">
   <div><h1>Local Users</h1><p class="muted">Manage network identities stored in TACO.</p></div>
   {% if not request.key_access %}<div class="actions">
+    {% if user.is_superuser %}<a class="button secondary" href="{% url 'psk_regeneration_jobs' %}">Key regeneration jobs</a>{% endif %}
     <a class="button secondary" href="{% url 'local_preview' %}">Preview access</a>
     <a class="button primary" href="{% url 'local_user_new' %}">Add user</a>
   </div>{% endif %}
@@ -17,7 +18,7 @@
       <p class="muted">{{ identities|length }} {% if identities|length == 1 %}user{% else %}users{% endif %}</p>
       {% if has_filters or filters.errors %}<a class="button secondary" href="{% url 'local_users' %}">Clear filters</a>{% endif %}
       {% if identities and not request.key_access %}
-      <form id="local-user-selection" method="post" action="{% url 'local_user_bulk_edit' %}">
+      <form id="local-user-selection" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'local_user_bulk_edit' %}">
         {% csrf_token %}
         <button class="button secondary" name="action" value="review">Bulk edit</button>
       </form>
@@ -43,7 +44,7 @@
         {% for identity in identities %}
         <tr>
           {% if not request.key_access %}<td><input type="checkbox" name="users" value="{{ identity.pk }}" form="local-user-selection"
-                     aria-label="Select {{ identity.display_name }} ({{ identity.username }})"></td>{% endif %}
+                     data-select-row aria-label="Select {{ identity.display_name }} ({{ identity.username }})"></td>{% endif %}
           <td>
             <strong>{{ identity.display_name }}</strong>
             <div class="muted">{{ identity.username }}{% if identity.email %} · {{ identity.email }}{% endif %}</div>

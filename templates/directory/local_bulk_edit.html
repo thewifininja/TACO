@@ -51,9 +51,10 @@
     <input type="hidden" name="selection" value="{{ selection }}">
     {{ generate_form.non_field_errors }}
     {% include "credentials/generation_options.html" %}
-    <label class="check"><input type="checkbox" name="replace" {% if replace %}checked{% endif %}> Replace existing keys too</label>
-    <p class="muted">If a key is already deployed, update the controller before giving out its replacement.</p>
-    <div><button class="button primary" name="action" value="generate">Generate Wi-Fi keys</button></div>
+    <div class="actions">
+      <button class="button secondary" name="action" value="generate">Generate missing keys</button>
+      <button class="button secondary" type="submit" formaction="{% url 'preview_local_regeneration' %}">Preview key regeneration</button>
+    </div>
   </form>
 </section>
 {% endif %}

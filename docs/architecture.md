@@ -20,6 +20,8 @@ The Compose deployment uses one application image for web, workers, and one-time
 
 Portable backups stream PostgreSQL table data from one consistent snapshot into a passphrase-encrypted archive. The worker can publish that archive to an administrator-configured SFTP, SMB 3, or FTP/FTPS destination. It renames the completed remote file after upload and records the destination with the job. Restore verifies the schema and uses a single transaction on a fresh database. The recovery volume or directory holds imported key material separately from the database. Sessions, backup destinations, and schedules are established by the target installation. [Backup and restore workflow](deployment.md#portable-backups-and-disaster-recovery)
 
+Bulk regeneration saves a preview of the selected identities, key revisions, and generation settings. An administrator approves that preview for immediate or one-off execution. The directory worker locks and revalidates it before replacing credentials and queuing FortiGate previews in the same transaction. Pending regeneration approvals belong to the source installation. A restored instance needs fresh approval for a new replacement job. [Bulk regeneration workflow](deployment.md#regenerate-keys-in-bulk)
+
 ## External directory connections
 
 Support independent external connections running side by side. A school could sync staff from Google Workspace and students from Microsoft Entra ID, then apply a distinct policy to each. Keep the connection identity, adapter type, provider tenant, secret reference, schedule, and sync health at the connection boundary. Each connection has its own last complete snapshot. An outage or deletion in one connection affects only its snapshot and policy scope.

@@ -50,7 +50,7 @@ def read_selection(token, operator):
 
 
 @transaction.atomic
-def apply_bulk_edit(selection, action, operator, *, groups=None, generator=None, replace=False):
+def apply_bulk_edit(selection, action, operator, *, groups=None, generator=None):
     selected = LocalIdentity.objects.filter(pk__in=selection)
     users = list(selected.select_for_update().order_by("pk"))
     if len(users) != len(selection):
@@ -90,7 +90,7 @@ def apply_bulk_edit(selection, action, operator, *, groups=None, generator=None,
     generated = 0
     for user in users:
         revision = revisions.get(user.pk, 0)
-        if user.enabled and (replace or not revision):
+        if user.enabled and not revision:
             psk.save(user.pk, operator, generator.generate_key(), PskEvent.Action.GENERATED, revision)
             generated += 1
     return f"{generated} Wi-Fi key(s) generated. {len(users) - generated} selected user(s) skipped."

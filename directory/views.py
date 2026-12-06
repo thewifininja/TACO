@@ -18,7 +18,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from accounts.activity import record_activity
-from credentials import psk, remote_psk
+from credentials import psk, regeneration, remote_psk
 from credentials.forms import PskGenerationSettingsForm
 from credentials.models import RemotePsk
 from infrastructure.preview_events import active_policies, queue_profiles
@@ -258,9 +258,11 @@ def generate_remote_keys(request):
 
 @login_required
 @never_cache
-@require_safe
+@require_http_methods(["GET", "HEAD", "POST"])
 def remote_users(request):
     require_operator(request)
+    if request.method == "POST" and not request.user.is_superuser:
+        raise PermissionDenied
     connection = requested_connection(request)
     builtin = request.GET.get("source") == "builtin"
     context = source_context(connection, builtin=builtin)
@@ -309,6 +311,7 @@ def remote_users(request):
     access = request.key_access
     show_keys = False
     generate_url = None
+    key_sources = []
     if (request.user.is_superuser or (access and access.remote)) and not builtin:
         key_sources = [
             item for item in context["connections"]
@@ -333,6 +336,21 @@ def remote_users(request):
             for identity, _ in rows:
                 identity.can_edit_key = identity.run_id in latest_run_ids and not identity.suspended
                 identity.remote_key_id = keys.get((identity.run.source, identity.external_id))
+    if request.method == "POST":
+        if request.POST.get("action") != "preview_regeneration":
+            return render(request, "400.html", status=400)
+        matching_keys = set()
+        for item in key_sources:
+            matching_users = identities.filter(run__source=item.source, suspended=False)
+            matching_keys.update(RemotePsk.objects.filter(
+                connection=item, external_id__in=matching_users.values("external_id"),
+            ).values_list("pk", flat=True))
+        try:
+            job = regeneration.create_remote_preview(request.user, matching_keys)
+        except regeneration.RegenerationError as error:
+            messages.error(request, str(error))
+            return HttpResponseRedirect(request.get_full_path())
+        return redirect("psk_regeneration_job", pk=job.pk)
     return render(request, "directory/remote_users.html", {
         **context, **table_context, "rows": rows, "page": page, "generate_url": generate_url, "show_keys": show_keys,
         "can_reveal_key": request.user.is_superuser or bool(access and access.reveal_remote),

@@ -46,7 +46,7 @@ The disposable hardware automation test passed on FortiOS 7.6.9. Before opting e
 
 The dashboard, Activity, separate local and remote key permissions, directory schedules, FortiGate drift previews and opt-in remote provisioning, removal approval thresholds, and customizable direct key email are implemented.
 
-1. **Bulk key regeneration.** Preview and approve a selected set of users, then regenerate immediately or at a scheduled one-off time. Recheck the selection before execution and coordinate deployment with replacement-key delivery.
+1. **Replacement-key delivery.** Coordinate delivery with verified FortiGate deployment after approved bulk regeneration.
 2. **Source- and target-scoped operators.** Limit operator permissions to selected directory sources or FortiGates.
 3. **Broader change approvals.** Extend approval thresholds to other large changes, such as key replacements and VLAN moves.
 4. **Activity retention.** Make retention configurable for operator and infrastructure history.
@@ -151,6 +151,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Rehearsed SFTP disaster recovery and polished the browser interface. | A scheduled backup from a disposable TACO instance matched the archive on OpenSSH. The browser rejected a wrong passphrase and restored into a fresh Docker Compose instance with different installation secrets. Verified administrator sign-in, both Wi-Fi keys, encrypted integration credentials, and pause/resume across a container restart. Reviewed 44 authenticated screens between 320 and 1440 pixels. |
 | 2026-12-06 | Aligned Dashboard, Remote User Sources, and Infrastructure with Local Users. | Checked review links, source selection and filters, and FortiGate actions with disposable data in Chrome at five widths from 320 to 1440 pixels. |
 | 2026-12-06 | Made sync times visible in the source list and corrected the desktop Menu button. | Checked the 820-pixel breakpoint and desktop sidebar in Chrome. Confirmed failed runs preserve the last successful sync displayed in the source list. |
+| 2026-12-06 | Added approved bulk Wi-Fi key regeneration for local and remote users. | Verified mobile preview and immediate local execution, and a one-off scheduled run for 51 filtered remote users using Chrome, PostgreSQL, and the directory worker. Tests covered stale revisions, revoked access for scoped operators, cancellation, and queued FortiGate previews. |
 
 ## Workstation development
 

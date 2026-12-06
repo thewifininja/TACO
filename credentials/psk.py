@@ -63,6 +63,12 @@ def generate_words(count, separator):
     return separator.join(random.choice(COMMON_WORDS) for _ in range(count))
 
 
+@sensitive_variables("plaintext")
+def encrypt_local(cipher, identity_id, plaintext):
+    nonce = token_bytes(NONCE_SIZE)
+    return nonce + cipher.encrypt(nonce, plaintext.encode("ascii"), binding(identity_id))
+
+
 @transaction.atomic
 @sensitive_variables("plaintext", "key", "ciphertext")
 def save(identity_id, operator, plaintext, action, expected_revision):
@@ -75,11 +81,9 @@ def save(identity_id, operator, plaintext, action, expected_revision):
     key = load_key()
     fingerprint = current_key_fingerprint(key)
 
-    nonce = token_bytes(NONCE_SIZE)
-    ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode("ascii"), binding(identity.pk))
     if credential is None:
         credential = LocalPsk(identity=identity, key_fingerprint=fingerprint)
-    credential.ciphertext = nonce + ciphertext
+    credential.ciphertext = encrypt_local(AESGCM(key), identity.pk, plaintext)
     credential.revision = revision + 1
     credential.save()
     PskEvent.objects.create(credential=credential, operator=operator, action=action)
@@ -100,11 +104,13 @@ def reveal(identity_id, operator):
 
 
 @sensitive_variables("plaintext", "ciphertext")
-def decrypt_local(credential):
+def decrypt_local(credential, *, cipher=None):
 
     nonce, ciphertext = credential.ciphertext[:NONCE_SIZE], credential.ciphertext[NONCE_SIZE:]
     try:
-        plaintext = AESGCM(load_key()).decrypt(bytes(nonce), bytes(ciphertext), binding(credential.identity_id))
+        plaintext = (cipher if cipher is not None else AESGCM(load_key())).decrypt(
+            bytes(nonce), bytes(ciphertext), binding(credential.identity_id),
+        )
     except (InvalidTag, ValueError):
         raise PskError("This PSK could not be decrypted. Check the deployment encryption key.") from None
     return plaintext.decode("ascii")

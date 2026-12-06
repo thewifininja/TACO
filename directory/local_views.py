@@ -69,6 +69,9 @@ def local_user_bulk_edit(request):
     action = request.POST.get("action")
     if action == "generate" and not request.user.is_superuser:
         raise PermissionDenied
+    if action == "generate" and request.POST.get("replace") == "on":
+        messages.error(request, "Use Preview key regeneration to approve replacement of existing keys.")
+        return redirect("local_users")
     token = request.POST.get("selection")
     try:
         if action == "review":
@@ -95,14 +98,13 @@ def local_user_bulk_edit(request):
         )
 
     error = None
-    replace = request.POST.get("replace") == "on"
     try:
         if action in {"enable", "disable"}:
             message = local_bulk.apply_bulk_edit(selection, action, request.user)
         elif action in {"add_groups", "remove_groups"} and group_form.is_valid():
             message = local_bulk.apply_bulk_edit(selection, action, request.user, groups=group_form.cleaned_data["groups"])
         elif action == "generate" and generator.is_valid():
-            message = local_bulk.apply_bulk_edit(selection, action, request.user, generator=generator, replace=replace)
+            message = local_bulk.apply_bulk_edit(selection, action, request.user, generator=generator)
         elif action not in {"review", "add_groups", "remove_groups", "generate"}:
             return render(request, "400.html", status=400)
         else:
@@ -119,7 +121,6 @@ def local_user_bulk_edit(request):
         "group_form": group_form,
         "has_groups": LocalGroup.objects.exists(),
         "generate_form": generator,
-        "replace": replace,
         "error": error,
     })
 

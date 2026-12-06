@@ -3,7 +3,7 @@ from django.urls import path
 
 from accounts import backup_views, email_settings, operators, upgrade
 from accounts.setup import provision_administrator
-from credentials import delivery_views
+from credentials import delivery_views, regeneration_views
 from credentials.views import edit_remote_psk, reset_local_psk, reset_remote_psk, reveal_local_psk, reveal_remote_psk
 from directory import group_views, local_views
 from directory import views as directory
@@ -29,6 +29,10 @@ urlpatterns = [
     path("settings/backups/<uuid:pk>/", backup_views.download, name="backup_download"),
     path("settings/wifi-delivery/", delivery_views.settings_page, name="psk_delivery_settings"),
     path("settings/wifi-delivery/test/", delivery_views.test_email, name="psk_delivery_test"),
+    path("bulk-keys/", regeneration_views.jobs, name="psk_regeneration_jobs"),
+    path("bulk-keys/local/preview/", regeneration_views.preview, {"kind": "local"}, name="preview_local_regeneration"),
+    path("bulk-keys/remote/preview/", regeneration_views.preview, {"kind": "remote"}, name="preview_remote_regeneration"),
+    path("bulk-keys/<uuid:pk>/", regeneration_views.job, name="psk_regeneration_job"),
     path("infrastructure/", infrastructure.infrastructure, name="infrastructure"),
     path("infrastructure/placement/", infrastructure.placement_preview, name="placement_preview"),
     path("infrastructure/fortigate/new/", infrastructure.target_connection, name="fortigate_new"),
