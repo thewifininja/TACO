@@ -1,5 +1,7 @@
 # TACO
 
+<a href="https://open.docker.com/extensions/marketplace?extensionId=thewifininja/taco-desktop&amp;tag=latest"><img src="https://img.shields.io/badge/Install%20in%20Docker%20Desktop-0B57D0?style=for-the-badge&amp;logo=docker&amp;logoColor=white" width="320" alt="Install in Docker Desktop"></a>
+
 Trusted Access and Credential Orchestration is a self-hosted application for turning identity policy into managed network access. The first workflow imports Google Workspace users and manages WPA2 multiple pre-shared keys (MPSKs) on FortiGate.
 
 TACO supports scheduled directory sync, scoped operators, group and OU mappings, FortiGate previews, and opt-in provisioning with removal approval holds. Administrators can deliver verified keys through emailed one-time HTTPS links. The install starts with a sample directory, so you can test the UI before connecting real infrastructure.
