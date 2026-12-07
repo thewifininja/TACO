@@ -4,41 +4,45 @@
 {% block content %}
 <header class="page-heading">
   <div><h1>Remote Users</h1><p class="muted">Users and memberships from each source’s latest successful sync.</p></div>
-  {% if not request.key_access %}<div class="actions">
-    {% if user.is_superuser %}<a class="button secondary" href="{% url 'psk_regeneration_jobs' %}">Key regeneration jobs</a>{% endif %}
-    <a class="button secondary" href="{% url 'directory' %}">Remote User Sources</a>
-  </div>{% endif %}
 </header>
 <section class="card table-card operator-list-card viewport-list">
   {% url 'remote_users' as list_url %}
   <div class="section-heading operator-list-toolbar">
     {% include "components/list_search.html" with search_url=list_url search_field=filters.q %}
-    <div class="actions">
+    <div class="actions operator-list-controls">
       <p class="muted">{{ page.paginator.count }} synced user{{ page.paginator.count|pluralize }}</p>
-      {% if generate_url %}
-      <form method="post" action="{{ generate_url }}">
-        {% csrf_token %}
-        <button class="button secondary" type="submit"
-                title="Generate for all active users in {% if connection %}this source{% else %}configured sources{% endif %}, across all pages">Generate missing PSKs</button>
-      </form>
-      {% endif %}
-      {% if rows and user.is_superuser %}
-      <form id="remote-key-selection" class="actions" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'directory_bulk_delete' 'remote-users' %}">
-        {% csrf_token %}
-        {% if show_keys %}<button class="button secondary" type="submit" formaction="{% url 'preview_remote_regeneration' %}">Preview regeneration</button>{% endif %}
-        <button class="button secondary" type="submit" formaction="{% url 'psk_bulk_delivery_preview' 'remote' %}">Preview key email</button>
-        <button class="button secondary sync-destructive" type="submit">Delete selected</button>
-      </form>
-      {% endif %}
-      {% if show_keys and user.is_superuser %}
-      {% if page.has_other_pages %}
-      <form method="post" action="{% querystring %}">
-        {% csrf_token %}
-        <button class="button secondary" name="action" value="preview_regeneration">Preview all matching keys</button>
-      </form>
-      {% endif %}
-      {% endif %}
       {% if has_filters or filters.errors %}<a class="button secondary" href="{{ list_url }}">Clear filters</a>{% endif %}
+      {% if not request.key_access %}
+      <details class="list-actions">
+        <summary class="button secondary">Actions</summary>
+        <div class="list-actions-panel">
+          {% if rows and user.is_superuser %}
+          <form id="remote-key-selection" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'directory_bulk_delete' 'remote-users' %}">
+            {% csrf_token %}
+            <p class="muted list-actions-label" data-selection-count role="status">Selected users</p>
+            {% if show_keys %}<button class="button" type="submit" formaction="{% url 'preview_remote_regeneration' %}">Preview regeneration</button>{% endif %}
+            <button class="button" type="submit" formaction="{% url 'psk_bulk_delivery_preview' 'remote' %}">Preview key email</button>
+            <button class="button sync-destructive" type="submit">Delete selected</button>
+          </form>
+          {% endif %}
+          {% if generate_url %}
+          <form method="post" action="{{ generate_url }}">
+            {% csrf_token %}
+            <button class="button" type="submit"
+                    title="Generate for all active users in {% if connection %}this source{% else %}configured sources{% endif %}, across all pages">Generate missing PSKs</button>
+          </form>
+          {% endif %}
+          {% if show_keys and user.is_superuser and page.has_other_pages %}
+          <form method="post" action="{% querystring %}">
+            {% csrf_token %}
+            <button class="button" name="action" value="preview_regeneration">Preview all matching keys</button>
+          </form>
+          {% endif %}
+          {% if user.is_superuser %}<a class="button" href="{% url 'psk_regeneration_jobs' %}">Key regeneration jobs</a>{% endif %}
+          <a class="button" href="{% url 'directory' %}">Remote User Sources</a>
+        </div>
+      </details>
+      {% endif %}
     </div>
   </div>
   {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}

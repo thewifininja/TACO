@@ -4,29 +4,35 @@
 {% block content %}
 <header class="page-heading">
   <div><h1>Local Users</h1><p class="muted">Manage network identities stored in TACO.</p></div>
-  {% if not request.key_access %}<div class="actions">
-    {% if user.is_superuser %}<a class="button secondary" href="{% url 'psk_regeneration_jobs' %}">Key regeneration jobs</a>{% endif %}
-    <a class="button secondary" href="{% url 'local_preview' %}">Preview access</a>
-    <a class="button primary" href="{% url 'local_user_new' %}">Add user</a>
-  </div>{% endif %}
+  {% if not request.key_access %}<a class="button primary" href="{% url 'local_user_new' %}">Add user</a>{% endif %}
 </header>
 <section class="card table-card operator-list-card viewport-list local-users-card">
   <div class="section-heading operator-list-toolbar">
     {% url 'local_users' as list_url %}
     {% include "components/list_search.html" with search_url=list_url search_field=filters.search %}
-    <div class="actions">
+    <div class="actions operator-list-controls">
       <p class="muted">{{ identities|length }} {% if identities|length == 1 %}user{% else %}users{% endif %}</p>
       {% if has_filters or filters.errors %}<a class="button secondary" href="{% url 'local_users' %}">Clear filters</a>{% endif %}
-      {% if identities and not request.key_access %}
-      <form id="local-user-selection" class="actions" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'local_user_bulk_edit' %}">
-        {% csrf_token %}
-        <button class="button secondary" name="action" value="review">Bulk edit</button>
-        {% if user.is_superuser %}
-        <button class="button secondary" type="submit" formaction="{% url 'preview_local_regeneration' %}">Preview regeneration</button>
-        <button class="button secondary" type="submit" formaction="{% url 'psk_bulk_delivery_preview' 'local' %}">Preview key email</button>
-        <button class="button secondary sync-destructive" type="submit" formaction="{% url 'directory_bulk_delete' 'local-users' %}">Delete selected</button>
-        {% endif %}
-      </form>
+      {% if not request.key_access %}
+      <details class="list-actions">
+        <summary class="button secondary">Actions</summary>
+        <div class="list-actions-panel">
+          {% if identities %}
+          <form id="local-user-selection" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'local_user_bulk_edit' %}">
+            {% csrf_token %}
+            <p class="muted list-actions-label" data-selection-count role="status">Selected users</p>
+            <button class="button" name="action" value="review">Bulk edit</button>
+            {% if user.is_superuser %}
+            <button class="button" type="submit" formaction="{% url 'preview_local_regeneration' %}">Preview regeneration</button>
+            <button class="button" type="submit" formaction="{% url 'psk_bulk_delivery_preview' 'local' %}">Preview key email</button>
+            <button class="button sync-destructive" type="submit" formaction="{% url 'directory_bulk_delete' 'local-users' %}">Delete selected</button>
+            {% endif %}
+          </form>
+          {% endif %}
+          <a class="button" href="{% url 'local_preview' %}">Preview access</a>
+          {% if user.is_superuser %}<a class="button" href="{% url 'psk_regeneration_jobs' %}">Key regeneration jobs</a>{% endif %}
+        </div>
+      </details>
       {% endif %}
     </div>
   </div>

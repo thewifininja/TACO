@@ -60,3 +60,32 @@ document.addEventListener("click", (event) => {
     if (!filter.contains(event.target)) filter.open = false;
   }
 });
+
+const listActions = document.querySelector(".list-actions");
+if (listActions) {
+  const trigger = listActions.querySelector("summary");
+  const panel = listActions.querySelector(".list-actions-panel");
+
+  function positionActions() {
+    if (!listActions.open) return;
+    const anchor = trigger.getBoundingClientRect();
+    const below = window.innerHeight - anchor.bottom - 14;
+    const above = anchor.top - 14;
+    const opensAbove = below < panel.scrollHeight && above > below;
+    listActions.classList.toggle("list-actions-above", opensAbove);
+    panel.style.maxHeight = `${Math.max(0, opensAbove ? above : below)}px`;
+  }
+
+  listActions.addEventListener("toggle", positionActions);
+  window.addEventListener("resize", positionActions);
+  window.addEventListener("scroll", positionActions, { passive: true });
+  listActions.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && listActions.open) {
+      listActions.open = false;
+      trigger.focus();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!listActions.contains(event.target)) listActions.open = false;
+  });
+}
