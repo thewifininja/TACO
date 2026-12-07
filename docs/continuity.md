@@ -33,7 +33,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 
 ## Next milestone
 
-The disposable hardware automation test passed on FortiOS 7.6.9. Before opting existing profiles in, review their policies, ownership, capacity, and removal thresholds. Measure a large live provider import when a suitable tenant is available. Run the Compose smoke test on a Docker-enabled runner and validate client association and VLAN assignment on a test SSID.
+The v0.1.0 release is live on GitHub, GHCR, and Docker Hub. Run the first independent installation, upgrade, and recovery pilot using the deployment guide. Before opting existing profiles into automation, review policies, ownership, capacity, and removal thresholds. Live Entra sync and a large live provider import remain open.
 
 ### Provisioning design to resume
 
@@ -172,6 +172,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Added bulk Wi-Fi delivery review and opt-in email after a single-user key edit. | Verified staged mail in Chrome and mocked SMTP, including stale approvals, revision deduplication, and waiting for both tracked profiles. No test email was sent to a live address. |
 | 2026-12-06 | Added the Microsoft Entra ID adapter and setup UI. | Mocked Graph imports cover pagination, throttling, group mapping, missing addresses, disabled accounts, and last-good-snapshot recovery. PostgreSQL imported, mapped, and issued keys for 125,000 synthetic users across ten groups in 18.12 seconds and previewed their delivery across ten synthetic controller profiles in 15.46 seconds. A live Entra tenant remains to be tested. |
 | 2026-12-06 | Consolidated Local Users and Remote Users commands into one Actions dropdown per list. | Verified menu placement, keyboard and pointer dismissal, selection counts, and email and deletion review through Chrome at 320, 768, 844, and 1440 pixels. The local web service serves the updated assets. |
+| 2026-12-06 | Published TACO v0.1.0 with optional sample sync. | Verified native AMD64 and ARM64 images on GHCR and Docker Hub and Desktop extension 0.1.41. CI tested the Compose install, PostgreSQL tests, and backup and upgrade from the previous release candidate. The annotated tag is the source for the published release notes. |
 
 ## Workstation development
 

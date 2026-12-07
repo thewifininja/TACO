@@ -31,7 +31,7 @@ Use [Semantic Versioning](https://semver.org/) with Git tags in the form `vMAJOR
    ```sh
    git fetch origin main
    release_tag=vX.Y.Z
-   git tag -a "$release_tag" -F /path/to/release-notes.md origin/main
+   git tag -a --cleanup=verbatim "$release_tag" -F /path/to/release-notes.md origin/main
    git push origin "refs/tags/$release_tag"
    ```
 
