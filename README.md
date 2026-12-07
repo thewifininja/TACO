@@ -2,32 +2,29 @@
 
 <a href="https://open.docker.com/extensions/marketplace?extensionId=thewifininja/taco-desktop&amp;tag=latest"><img src="https://img.shields.io/badge/Install%20in%20Docker%20Desktop-0B57D0?style=for-the-badge&amp;logo=docker&amp;logoColor=white" width="320" alt="Install in Docker Desktop"></a>
 
-Trusted Access and Credential Orchestration is a self-hosted project for turning identity policy into managed network access. Google Workspace is the first directory integration. WPA2 multiple pre-shared keys (MPSKs) on FortiGate are the first planned network workflow.
+Trusted Access and Credential Orchestration is a self-hosted application for turning identity policy into managed network access. TACO imports Google Workspace and Microsoft Entra ID users and manages WPA2 multiple pre-shared keys (MPSKs) on FortiGate.
 
-The pilot provides a custom operator interface for directory sync and previews for group and OU membership mappings. The Local Users screen manages identities and group memberships directly and lets administrators generate and reveal Wi-Fi PSKs. External sync starts with mock data. Add named Google Workspace connections from Remote User Sources for read-only sync, or use a named sample connection to test remote group mappings. Infrastructure includes a FortiGate placement preview and read-only inventory discovery.
+TACO supports scheduled directory sync, scoped operators, group and OU mappings, FortiGate previews, and opt-in provisioning with removal approval holds. Administrators can email verified Wi-Fi passphrases using customizable plain-text and HTML templates. A fresh install starts with no imported users. You can run a sample directory sync if you want to explore the UI first.
 
-## Run locally
+## Deploy with Docker Compose
 
-From a new workstation, clone the repository and open it:
-
-```sh
-git clone https://github.com/thewifininja/TACO.git
-cd TACO
-```
-
-For a fresh installation with Docker Engine and the Compose plugin installed:
+For a fresh Linux host with Docker Engine, Compose, Git, OpenSSL, and curl, use the matching release files and prebuilt container.
 
 ```sh
-cp .env.example .env
+git clone --depth 1 --branch v0.1.0 https://github.com/thewifininja/TACO.git taco
+cd taco
+sed 's|^TACO_IMAGE=.*|TACO_IMAGE=ghcr.io/thewifininja/taco:v0.1.0|' .env.example > .env
 ./scripts/init-secrets.sh
-docker compose build web
+docker compose pull db web
 docker compose up -d --no-build --wait
 ```
 
-Open [TACO on localhost](http://localhost:8000), create the administrator account. Once signed in, open the sample source under **Remote User Sources** and select **Sync directory**. The [deployment guide](docs/deployment.md) covers the service and storage mappings, Google setup, and the pilot workflow.
+Open [TACO on localhost](https://localhost:8000) from the deployment host. Trust the generated `secrets/tls.crt` certificate before creating the first administrator. The deployment guide covers operator HTTPS, directory providers, FortiGate, SMTP, and recovery. [Docker Compose deployment guide](docs/deployment.md)
 
-To move an existing installation, use the [recovery instructions](docs/deployment.md#operate-and-recover) with your PostgreSQL backup, matching secret files, and local Compose configuration.
+For a local install with automatic storage setup, see the [Docker Desktop extension](docs/deployment.md#install-from-docker-desktop).
 
+- [Development and automated releases](CONTRIBUTING.md)
+- [Upgrade local, Compose, or Docker Desktop installs](docs/deployment.md#choose-an-upgrade-path)
 - [Architecture and pilot scope](docs/architecture.md)
 - [Progress and handoff](docs/continuity.md)
 - [Repository guidance](AGENTS.md)

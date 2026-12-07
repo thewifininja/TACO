@@ -1,0 +1,62 @@
+{% if addition %}
+<section class="card editor stack" aria-labelledby="sync-addition-heading">
+  <h2 id="sync-addition-heading">Proposed key addition</h2>
+  <dl class="sync-addition-details">
+    <div><dt>User</dt><dd>{{ checked_user.person.name }}</dd></div>
+    <div><dt>MPSK group</dt><dd>{{ addition.group }}</dd></div>
+    <div><dt>VLAN</dt><dd>{{ addition.vlan }}</dd></div>
+    <div><dt>Key entry</dt><dd>{{ addition.entry }}</dd></div>
+    <div><dt>Per-key client limit</dt><dd>{{ addition.client_limit_label }} · {% if addition.constraints_override %}Key override{% else %}Deployment policy{% endif %}</dd></div>
+  </dl>
+  {% if approval %}
+  <form method="post" action="{{ preview_url }}?view=users" class="stack">
+    {% csrf_token %}
+    {% if email_requested %}
+      <p class="muted">The Wi-Fi key will be emailed to {{ email_recipient }} after FortiGate verifies it.</p>
+    {% elif email_recipient %}
+      <div><label class="check"><input type="checkbox" name="email_key"> Email the Wi-Fi key after FortiGate verifies it</label>
+      <p class="muted">Recipient {{ email_recipient }}</p></div>
+    {% endif %}
+    <div><button class="button primary" name="approval" value="{{ approval }}">Apply one group and key</button></div>
+  </form>
+  {% else %}
+  <p class="muted">This check can provision a key when it creates a new MPSK group.</p>
+  {% endif %}
+</section>
+{% endif %}
+<section class="card table-card operator-list-card">
+  <div class="section-heading"><h2>Matched users</h2><span class="muted">{{ page.paginator.count }} users</span></div>
+  <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Matched users">
+    <table>
+      <thead><tr><th scope="col">User</th><th scope="col">Selected policy</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+      {% for row in page %}
+      <tr>
+        <td><strong>{{ row.person.name }}</strong><div class="muted">{{ row.person.identifier }} · {{ row.person.source }}</div></td>
+        <td>
+          {% if row.winner %}{{ row.winner.name }} · VLAN {{ row.winner.vlan }}{% else %}—{% endif %}
+          {% if row.matches|length > 1 %}
+          <details class="sync-matches">
+            <summary>{{ row.matches|length }} matching policies</summary>
+            {% for policy in row.matches %}<div>{{ policy.name }} · Priority {{ policy.priority }}</div>{% endfor %}
+          </details>
+          {% endif %}
+        </td>
+        <td>{{ row.status }}</td>
+        <td>
+          {% if row.status == "Local PSK available" %}
+          <form method="post" action="{% querystring view='users' %}">
+            {% csrf_token %}
+            <button class="button secondary row-action" name="identity" value="{{ row.person.local_id }}">Check FortiGate</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="4" class="muted">No users match the saved policies for this profile.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "components/pagination.html" %}
+</section>

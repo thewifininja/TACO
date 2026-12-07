@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Backups · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Backups</h1><p class="muted">Create and schedule encrypted backups of TACO data and keys.</p></div>
+</header>
+{% include "accounts/settings_links.html" with settings_section="backups" %}
+{% if config.recovery_paused %}
+<section class="card editor stack">
+  <h2>Background work paused after restore</h2>
+  <p>Review directory connections, FortiGate settings, and pending mail before resuming.</p>
+  <form method="post">{% csrf_token %}<button class="button primary" name="action" value="resume">Resume background work</button></form>
+</section>
+{% endif %}
+<section class="card editor stack">
+  <h2>Backup destination</h2>
+  {% if config.destination %}
+    <p>Active destination <strong>{{ config.destination.host }}</strong> · {{ config.destination.get_protocol_display }} · {{ config.destination.folder }}</p>
+    {% if config.destination.protocol == "sftp" and not config.destination.host_key %}
+      <p class="muted">SFTP host-key verification is off.</p>
+    {% endif %}
+  {% elif external_destination %}
+    <p>Backups go to the folder configured by your deployment.</p>
+  {% else %}
+    <p>Backups go to this installation. Connect a remote server to keep a copy off this machine.</p>
+  {% endif %}
+  <details class="backup-destination-editor" {% if destination.is_bound %}open{% endif %}>
+    <summary>{% if config.destination %}Change remote destination{% else %}Connect a remote server{% endif %}</summary>
+    <form class="stack backup-destination-form" method="post">
+      {% csrf_token %}
+      {{ destination.non_field_errors }}
+      {% include "components/form_field.html" with field=destination.protocol %}
+      <div class="backup-connection-fields">
+        {% include "components/form_field.html" with field=destination.host %}
+        {% include "components/form_field.html" with field=destination.port %}
+      </div>
+      <div>
+        {% include "components/form_field.html" with field=destination.folder %}
+        <p class="helptext backup-smb-note">Include the share name, for example Backups/TACO.</p>
+      </div>
+      <div class="backup-connection-fields backup-account-fields">
+        {% include "components/form_field.html" with field=destination.username %}
+        {% include "components/form_field.html" with field=destination.password %}
+      </div>
+      <fieldset class="group-options backup-sftp">
+        <legend>Server identity</legend>
+        <div class="backup-host-key">
+          {% include "components/form_field.html" with field=destination.host_key %}
+        </div>
+        <label class="check">{{ destination.skip_host_key }} Skip SFTP host-key verification</label>
+        <p class="helptext backup-security-note" id="{{ destination.skip_host_key.auto_id }}_helptext">{{ destination.skip_host_key.help_text }}</p>
+        {{ destination.skip_host_key.errors }}
+      </fieldset>
+      <p class="helptext backup-ftp-note">FTP without TLS sends the server login in cleartext.</p>
+      <button class="button primary" name="action" value="destination">Test and save destination</button>
+    </form>
+  </details>
+  {% if config.destination %}
+    <form method="post">
+      {% csrf_token %}
+      <button class="button secondary" name="action" value="disconnect">Disconnect and turn off schedule</button>
+    </form>
+  {% endif %}
+</section>
+<div class="backup-actions">
+  <form class="card editor stack" method="post">
+    {% csrf_token %}
+    <h2>Back up now</h2>
+    <p class="muted">Keep the passphrase separately. You’ll need it to restore the file.</p>
+    {{ manual.as_div }}
+    <button class="button primary" name="action" value="create">Create backup</button>
+  </form>
+  <form class="card editor stack" method="post">
+    {% csrf_token %}
+    <h2>Scheduled backups</h2>
+    {% if config.next_at %}<p>Next backup {{ config.next_at|date:"M j, Y H:i T" }}</p>{% endif %}
+    {{ schedule.as_div }}
+    {% if config.interval_hours %}<p class="muted">Leave the passphrase blank to keep the saved one.</p>{% endif %}
+    <button class="button secondary" name="action" value="schedule">Save schedule</button>
+  </form>
+</div>
+<section class="card table-card">
+  <div class="section-heading"><h2>Recent backups</h2></div>
+  <div class="table-scroll" role="region" aria-label="Recent backups" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">Requested</th><th scope="col">Mode</th><th scope="col">Destination</th><th scope="col">Status</th><th scope="col">Download</th></tr></thead>
+      <tbody>
+      {% for job in jobs %}
+        <tr><td>{{ job.created_at|date:"M j, Y H:i T" }}</td><td>{{ job.scheduled|yesno:"Scheduled,Manual" }}</td>
+          <td>{% if job.destination %}{{ job.destination.host }} · {{ job.destination.folder }}{% else %}Deployment folder{% endif %}</td>
+          <td>{% if job.status == "ready" %}<span class="status succeeded">Ready</span>{% else %}<span class="status {{ job.status }}">{{ job.get_status_display }}</span>{% endif %}{% if job.error %}<br><span class="muted">{{ job.error }}</span>{% endif %}</td>
+          <td>{% if job.status == "ready" %}<a class="button secondary" href="{% url 'backup_download' job.pk %}">Download</a>{% endif %}</td></tr>
+      {% empty %}
+        <tr><td colspan="5" class="table-empty muted">No backups yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

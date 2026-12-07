@@ -1,0 +1,11 @@
+*
+!docker/
+!docker/init-db.sh
+!docker/desktop/
+!docker/desktop/Dockerfile
+!docker/desktop/metadata.json
+!docker/desktop/icon.svg
+!docker/desktop/compose.yaml
+!docker/desktop/init-storage.sh
+!docker/desktop/ui/
+!docker/desktop/ui/**

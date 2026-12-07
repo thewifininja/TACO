@@ -1,9 +1,8 @@
-from pathlib import Path
 from secrets import token_bytes
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from django.conf import settings
+from taco.recovery_keys import credential_key
 
 from .fortigate import DiscoveryError
 
@@ -13,9 +12,7 @@ NONCE_SIZE = 12
 
 def cipher():
     try:
-        key = bytes.fromhex(Path(settings.FORTIGATE_KEY_FILE).read_text(encoding="ascii").strip())
-        if len(key) != 32:
-            raise ValueError
+        key = credential_key("FORTIGATE_KEY_FILE")
     except (OSError, ValueError):
         raise DiscoveryError("The FortiGate token encryption key is missing or invalid.") from None
     return AESGCM(key)

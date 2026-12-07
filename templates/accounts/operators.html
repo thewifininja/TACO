@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Operators · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Operators</h1><p class="muted">Manage TACO accounts and Wi-Fi key permissions.</p></div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'operator_admin_new' %}">Add administrator</a>
+    <a class="button primary" href="{% url 'operator_new' %}">Add operator</a>
+  </div>
+</header>
+{% include "accounts/settings_links.html" with settings_section="operators" %}
+<section class="card table-card">
+  <div class="table-scroll" role="region" aria-label="Operators" tabindex="0">
+    <table>
+      <thead><tr><th scope="col">Username</th><th scope="col">Local keys</th><th scope="col">Remote keys</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        {% for administrator in administrators %}
+        <tr>
+          <td><strong>{{ administrator.get_username }}</strong><div class="muted">System administrator</div></td>
+          <td>Full access</td>
+          <td>Full access</td>
+          <td>{% if administrator.is_active %}<span class="status succeeded">Enabled</span>{% else %}<span class="status neutral">Disabled</span>{% endif %}</td>
+          <td>
+            <div class="actions">
+              {% if administrator.pk == user.pk %}<a class="button secondary" href="{% url 'operator_password' %}">Change password</a>{% endif %}
+              {% if administrator.is_active %}<a class="button secondary" href="{% url 'operator_admin_disable' administrator.pk %}" aria-label="Disable {{ administrator.get_username }}">Disable</a>{% else %}—{% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+        {% for access in accounts %}
+        <tr>
+          <td><strong>{{ access.operator.get_username }}</strong></td>
+          <td>{% if access.reveal_local %}Reveal{% endif %}{% if access.reveal_local and access.reset_local %}, {% endif %}{% if access.reset_local %}Reset{% endif %}{% if not access.local %}—{% endif %}</td>
+          <td>{% if access.reveal_remote %}Reveal{% endif %}{% if access.reveal_remote and access.reset_remote %}, {% endif %}{% if access.reset_remote %}Reset{% endif %}{% if not access.remote %}—{% endif %}</td>
+          <td>{% if access.operator.is_active %}<span class="status succeeded">Enabled</span>{% else %}<span class="status neutral">Disabled</span>{% endif %}</td>
+          <td>{% url 'operator_edit' access.pk as edit_url %}{% include "components/edit_link.html" with edit_label="Edit "|add:access.operator.get_username %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

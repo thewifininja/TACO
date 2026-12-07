@@ -8,7 +8,8 @@ from django.urls import reverse
 
 from directory.models import LocalIdentity
 
-from .models import LocalPsk, PskEvent
+from . import regeneration
+from .models import LocalPsk, PskEvent, PskRegeneration
 
 
 class LocalPskTests(TestCase):
@@ -208,22 +209,27 @@ class LocalPskTests(TestCase):
         self.generate()
         listing = self.client.get(reverse("local_users"))
         url = reverse("reveal_local_psk", args=[self.identity.pk])
+        edit_url = reverse("local_user_edit", args=[self.identity.pk])
+        editor = self.client.get(edit_url)
         self.assertContains(listing, "Reveal PSK")
         self.assertContains(listing, 'value="••••••••"')
         self.assertContains(listing, 'aria-pressed="false"')
         self.assertContains(listing, url)
+        self.assertContains(editor, f'data-inline-psk="{url}"')
+        self.assertContains(editor, "inline-psk.js")
         self.assertEqual(PskEvent.objects.filter(action=PskEvent.Action.REVEALED).count(), 0)
         self.assertEqual(self.client.get(url).status_code, 405)
 
         protected = Client(enforce_csrf_checks=True)
         protected.force_login(self.admin)
         self.assertEqual(protected.post(url).status_code, 403)
-        protected.get(reverse("local_users"))
+        protected.get(edit_url)
         token = protected.cookies["csrftoken"].value
         response = protected.post(url, {"csrfmiddlewaretoken": token})
         self.assertEqual(response.status_code, 200)
         plaintext = response.json()["key"]
         self.assertNotContains(listing, plaintext)
+        self.assertNotContains(editor, plaintext)
         self.assertIn("no-store", response.headers["Cache-Control"])
         self.assertEqual(PskEvent.objects.get(action=PskEvent.Action.REVEALED).operator, self.admin)
 
@@ -232,6 +238,7 @@ class LocalPskTests(TestCase):
         self.identity.enabled = False
         self.identity.save(update_fields=["enabled"])
         self.client.force_login(self.admin)
+        self.assertNotContains(self.client.get(edit_url), "data-inline-psk")
         self.assertEqual(self.client.post(url).status_code, 409)
         self.assertEqual(PskEvent.objects.filter(action=PskEvent.Action.REVEALED).count(), 1)
 
@@ -293,14 +300,22 @@ class LocalPskTests(TestCase):
         self.assertEqual(LocalPsk.objects.get(identity=self.identity).revision, 1)
         self.assertEqual(LocalPsk.objects.get(identity=other).revision, 1)
         self.assertFalse(LocalPsk.objects.filter(identity=disabled).exists())
-        data["replace"] = "on"
-        stale = self.client.post(bulk, data)
-        self.assertContains(stale, "status or key changed")
+        preview_url = reverse("preview_local_regeneration")
+        stale = self.client.post(preview_url, data, follow=True)
+        self.assertContains(stale, "A selected user or key changed.")
         self.assertEqual(PskEvent.objects.count(), 2)
 
         review = self.client.post(bulk, {"action": "review", "users": users})
         data["selection"] = review.context["selection"]
-        self.assertRedirects(self.client.post(bulk, data), reverse("local_users"))
+        legacy = self.client.post(bulk, {**data, "replace": "on"}, follow=True)
+        self.assertContains(legacy, "Use Preview key regeneration")
+        self.assertCountEqual(LocalPsk.objects.values_list("revision", flat=True), [1, 1])
+        response = self.client.post(preview_url, data)
+        job = PskRegeneration.objects.get()
+        job_url = reverse("psk_regeneration_job", args=[job.pk])
+        self.assertRedirects(response, job_url)
+        self.assertRedirects(self.client.post(job_url, {"action": "run", "confirm": "on"}), job_url)
+        self.assertTrue(regeneration.process_one())
         self.assertCountEqual(LocalPsk.objects.values_list("revision", flat=True), [2, 2])
         self.assertEqual(PskEvent.objects.count(), 4)
 

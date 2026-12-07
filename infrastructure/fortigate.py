@@ -1,4 +1,5 @@
 import json
+import re
 from urllib.parse import quote, urlsplit
 
 import requests
@@ -73,6 +74,14 @@ def summarize_profiles(payload, *, include_key_names=False):
                                 "maximum": maximum if type(maximum) is int and 1 <= maximum <= 65535 else None,
                             }
                         entry["key_client_limits"] = limits
+                        revisions = {}
+                        for key in keys:
+                            comment = key.get("comment")
+                            match = re.fullmatch(r"TACO PSK revision ([1-9][0-9]{0,9})", comment) if isinstance(comment, str) else None
+                            if match:
+                                revisions[key["name"]] = int(match[1])
+                        if revisions:
+                            entry["key_revisions"] = revisions
                 entries.append(entry)
             profiles.append({"name": name, "groups": entries})
     except (AttributeError, KeyError, TypeError, ValueError):
@@ -95,13 +104,13 @@ def request_profiles(origin, vdom, token, ca_file=None, *, create=None, skip_cer
 
 
 @sensitive_variables("token", "data", "body", "response", "raw", "payload")
-def request_mpsk_json(origin, vdom, token, ca_file, path, *, data=None, skip_certificate_validation=False):
+def request_mpsk_json(origin, vdom, token, ca_file, path, *, data=None, delete=False, skip_certificate_validation=False):
     endpoint = fortigate_origin(origin) + path
     verify = False if skip_certificate_validation else str(ca_file) if ca_file else True
     try:
         with requests.Session() as session:
             session.trust_env = False
-            request = session.get if data is None else session.post
+            request = session.delete if delete else session.get if data is None else session.post
             body = {} if data is None else {"json": data}
             with request(
                 endpoint, params={"vdom": vdom} if vdom else {},
@@ -109,8 +118,13 @@ def request_mpsk_json(origin, vdom, token, ca_file, path, *, data=None, skip_cer
                 timeout=(5, 20), verify=verify,
                 allow_redirects=False, stream=True, **body,
             ) as response:
+                if delete and response.status_code == 204:
+                    return {"status": "success"}
                 if response.status_code not in ({200} if data is None else {200, 201}):
-                    raise DiscoveryError(f"FortiGate returned HTTP {response.status_code}. Check API permissions and VDOM.")
+                    error = f"FortiGate returned HTTP {response.status_code}."
+                    if response.status_code in {401, 403}:
+                        error += " Check API permissions and VDOM."
+                    raise DiscoveryError(error)
                 raw = bytearray()
                 for chunk in response.iter_content(chunk_size=65536):
                     raw.extend(chunk)
@@ -174,3 +188,134 @@ def create_group_with_keys(origin, vdom, token, ca_file, profile, group, vlan, k
             raise DiscoveryError("FortiGate did not confirm MPSK group creation.")
     except DiscoveryError as error:
         raise DiscoveryError(f"{error} Check live inventory before retrying.") from None
+
+
+def key_edit_commands(profile, group, entry, mode, maximum):
+    from re import fullmatch
+
+    if any(not fullmatch(r"[A-Za-z0-9_.-]{1,35}", name) for name in (profile, group, entry)):
+        raise DiscoveryError("The profile, group, or key name cannot be used in a targeted FortiOS script.")
+    if mode not in {"default", "unlimited", "specified"} or (
+        mode == "specified" and (type(maximum) is not int or not 1 <= maximum <= 65535)
+    ):
+        raise DiscoveryError("Invalid key client limit.")
+    commands = [
+        "config wireless-controller mpsk-profile", f'edit "{profile}"',
+        "config mpsk-group", f'edit "{group}"', "config mpsk-key", f'edit "{entry}"',
+        f"set concurrent-client-limit-type {mode}",
+    ]
+    if mode == "specified":
+        commands.append(f"set concurrent-clients {maximum}")
+    return commands
+
+
+@sensitive_variables("token", "commands", "script", "payload")
+def upload_key_script(origin, vdom, token, ca_file, commands, *, skip_certificate_validation):
+    upload_config_script(
+        origin, vdom, token, ca_file, [*commands, "next", "end", "next", "end", "next", "end", ""],
+        skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token", "commands", "script", "payload")
+def upload_config_script(origin, vdom, token, ca_file, commands, *, skip_certificate_validation):
+    from base64 import b64encode
+
+    script = "\n".join(commands)
+    try:
+        payload = request_mpsk_json(
+            origin, vdom, token, ca_file, "/api/v2/monitor/system/config-script/upload",
+            data={"filename": "taco-key-change.conf", "file_content": b64encode(script.encode()).decode()},
+            skip_certificate_validation=skip_certificate_validation,
+        )
+    except DiscoveryError as error:
+        if "HTTP 403" in str(error):
+            raise DiscoveryError("FortiGate denied configuration-script upload for this API account (HTTP 403).") from None
+        raise
+    if not isinstance(payload, dict) or payload.get("status") != "success":
+        raise DiscoveryError("FortiGate did not confirm the targeted key change.")
+
+
+@sensitive_variables("token")
+def update_key_client_limit(origin, vdom, token, ca_file, profile, group, entry, mode, maximum,
+                            *, skip_certificate_validation=False):
+    upload_key_script(
+        origin, vdom, token, ca_file, key_edit_commands(profile, group, entry, mode, maximum),
+        skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("passphrase")
+def script_passphrase(passphrase):
+    if not re.fullmatch(r"[ -~]{8,64}", passphrase) or any(char in passphrase for char in ('"', "\\", "$", "`", "?", "#")):
+        raise DiscoveryError("This PSK contains characters the targeted FortiOS script cannot safely encode.")
+    return passphrase
+
+
+@sensitive_variables("token", "passphrase", "commands")
+def add_key_to_group(origin, vdom, token, ca_file, profile, group, entry, passphrase, mode, maximum,
+                     *, skip_certificate_validation=False):
+    passphrase = script_passphrase(passphrase)
+    commands = key_edit_commands(profile, group, entry, mode, maximum)
+    commands.extend(["set key-type wpa2-personal", f'set passphrase "{passphrase}"'])
+    upload_key_script(
+        origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token", "keys", "passphrase", "commands")
+def add_keys_to_group(origin, vdom, token, ca_file, profile, group, keys, *, skip_certificate_validation=False):
+    commands = []
+    for entry, passphrase, mode, maximum in keys:
+        edit = key_edit_commands(profile, group, entry, mode, maximum)
+        if not commands:
+            commands.extend(edit[:5])
+        commands.extend(edit[5:])
+        commands.extend(["set key-type wpa2-personal", f'set passphrase "{script_passphrase(passphrase)}"', "next"])
+    commands.extend(["end", "next", "end", "next", "end", ""])
+    upload_config_script(origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation)
+
+
+@sensitive_variables("token")
+def remove_key_from_group(origin, vdom, token, ca_file, profile, group, entry, *, skip_certificate_validation=False):
+    remove_keys_from_profile(
+        origin, vdom, token, ca_file, profile, [(group, entry)],
+        skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token", "payload")
+def delete_mpsk_key(origin, vdom, token, ca_file, profile, group, entry, *, skip_certificate_validation=False):
+    profile, group, entry = (quote(name, safe="") for name in (profile, group, entry))
+    path = f"{MPSK_PROFILES_PATH}/{profile}/mpsk-group/{group}/mpsk-key/{entry}"
+    payload = request_mpsk_json(
+        origin, vdom, token, ca_file, path, delete=True,
+        skip_certificate_validation=skip_certificate_validation,
+    )
+    if not isinstance(payload, dict) or payload.get("status") != "success":
+        raise DiscoveryError("FortiGate did not confirm deletion of the individual MPSK entry.")
+
+
+@sensitive_variables("token")
+def remove_keys_from_profile(origin, vdom, token, ca_file, profile, entries, *, skip_certificate_validation=False):
+    commands = ["config wireless-controller mpsk-profile", f'edit "{profile}"', "config mpsk-group"]
+    for group, entry in entries:
+        key_edit_commands(profile, group, entry, "default", None)  # Validate all interpolated names.
+        commands.extend([f'edit "{group}"', "config mpsk-key", f'delete "{entry}"', "end", "next"])
+    commands.extend(["end", "next", "end", ""])
+    upload_config_script(
+        origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation,
+    )
+
+
+@sensitive_variables("token", "passphrase", "commands")
+def replace_key_passphrase(origin, vdom, token, ca_file, profile, group, entry, passphrase, revision,
+                           *, skip_certificate_validation=False):
+    if type(revision) is not int or not 1 <= revision <= 2147483647:
+        raise DiscoveryError("Invalid PSK revision.")
+    passphrase = script_passphrase(passphrase)
+    commands = key_edit_commands(profile, group, entry, "default", None)[:-1]
+    commands.extend([f'set passphrase "{passphrase}"', f'set comment "TACO PSK revision {revision}"'])
+    upload_key_script(
+        origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation,
+    )

@@ -4,10 +4,12 @@ from secrets import SystemRandom, token_bytes
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from django.conf import settings
+from taco.recovery_keys import credential_key
 from django.db import transaction
+from django.views.decorators.debug import sensitive_variables
 
 from directory.models import LocalIdentity
+from infrastructure.preview_events import queue_local_user
 
 from .models import LocalPsk, PskEvent, RemotePsk
 
@@ -22,9 +24,7 @@ class PskError(Exception):
 
 def load_key():
     try:
-        key = bytes.fromhex(Path(settings.PSK_KEY_FILE).read_text(encoding="ascii").strip())
-        if len(key) != 32:
-            raise ValueError("Expected a 32-byte key")
+        key = credential_key("PSK_KEY_FILE")
     except (OSError, ValueError):
         raise PskError("The PSK encryption key file is missing or invalid.") from None
     return key
@@ -63,8 +63,15 @@ def generate_words(count, separator):
     return separator.join(random.choice(COMMON_WORDS) for _ in range(count))
 
 
+@sensitive_variables("plaintext")
+def encrypt_local(cipher, identity_id, plaintext):
+    nonce = token_bytes(NONCE_SIZE)
+    return nonce + cipher.encrypt(nonce, plaintext.encode("ascii"), binding(identity_id))
+
+
 @transaction.atomic
-def save(identity_id, operator, plaintext, action, expected_revision):
+@sensitive_variables("plaintext", "key", "ciphertext")
+def save(identity_id, operator, plaintext, action, expected_revision, *, email_after_deployment=False):
     identity = lock_enabled_identity(identity_id)
     credential = LocalPsk.objects.filter(identity=identity).first()
     revision = credential.revision if credential else 0
@@ -74,14 +81,17 @@ def save(identity_id, operator, plaintext, action, expected_revision):
     key = load_key()
     fingerprint = current_key_fingerprint(key)
 
-    nonce = token_bytes(NONCE_SIZE)
-    ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode("ascii"), binding(identity.pk))
     if credential is None:
         credential = LocalPsk(identity=identity, key_fingerprint=fingerprint)
-    credential.ciphertext = nonce + ciphertext
+    credential.ciphertext = encrypt_local(AESGCM(key), identity.pk, plaintext)
     credential.revision = revision + 1
     credential.save()
     PskEvent.objects.create(credential=credential, operator=operator, action=action)
+    if email_after_deployment:
+        from .replacement_email import register_single
+
+        register_single(credential, identity.email, operator)
+    queue_local_user(identity_id)
 
 
 @transaction.atomic
@@ -90,15 +100,23 @@ def reveal(identity_id, operator):
     credential = LocalPsk.objects.filter(identity=identity).first()
     if credential is None:
         raise PskError("Set a PSK for this user first.")
-
-    nonce, ciphertext = credential.ciphertext[:NONCE_SIZE], credential.ciphertext[NONCE_SIZE:]
-    try:
-        plaintext = AESGCM(load_key()).decrypt(bytes(nonce), bytes(ciphertext), binding(identity.pk))
-    except (InvalidTag, ValueError):
-        raise PskError("This PSK could not be decrypted. Check the deployment encryption key.") from None
+    plaintext = decrypt_local(credential)
     PskEvent.objects.create(
         credential=credential, operator=operator, action=PskEvent.Action.REVEALED
     )
+    return plaintext
+
+
+@sensitive_variables("plaintext", "ciphertext")
+def decrypt_local(credential, *, cipher=None):
+
+    nonce, ciphertext = credential.ciphertext[:NONCE_SIZE], credential.ciphertext[NONCE_SIZE:]
+    try:
+        plaintext = (cipher if cipher is not None else AESGCM(load_key())).decrypt(
+            bytes(nonce), bytes(ciphertext), binding(credential.identity_id),
+        )
+    except (InvalidTag, ValueError):
+        raise PskError("This PSK could not be decrypted. Check the deployment encryption key.") from None
     return plaintext.decode("ascii")
 
 
@@ -117,3 +135,4 @@ def save_constraints(identity_id, operator, *, mode, maximum, expected_revision)
     credential.constraints_revision += 1
     credential.save(update_fields=["client_limit_mode", "max_key_clients", "constraints_revision"])
     PskEvent.objects.create(credential=credential, operator=operator, action=PskEvent.Action.CONSTRAINT)
+    queue_local_user(identity_id)

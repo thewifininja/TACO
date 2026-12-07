@@ -7,32 +7,59 @@
   <meta name="color-scheme" content="dark">
   <title>{% block title %}TACO{% endblock %}</title>
   <link rel="stylesheet" href="{% static 'taco.css' %}">
+  <script src="{% static 'table-scroll.js' %}" defer></script>
+  {% if user.is_authenticated and user.is_staff %}<script src="{% static 'navigation.js' %}" defer></script>{% endif %}
 </head>
 <body class="{% if user.is_authenticated and user.is_staff %}workspace{% else %}guest{% endif %}">
   <a class="skip" href="#main">Skip to content</a>
   <header class="topbar">
-    <a href="{% url 'directory' %}" class="brand">
+    <a href="{% url 'dashboard' %}" class="brand">
       <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       <span>TACO</span>
     </a>
     {% if user.is_authenticated and user.is_staff %}
-    <nav aria-label="Main navigation">
-      <a href="{% url 'directory' %}" {% if request.resolver_match.url_name == 'directory' or request.resolver_match.url_name == 'directory_connection_add' or request.resolver_match.url_name == 'directory_connection_new' or request.resolver_match.url_name == 'directory_connection_edit' %}aria-current="page"{% endif %}>
+    {% with route=request.resolver_match.url_name|default:"" %}
+    <button type="button" class="button secondary menu-toggle" aria-expanded="false"
+            aria-controls="main-navigation{% if user.is_superuser %} settings-navigation{% endif %}" hidden>Menu</button>
+    <nav id="main-navigation" aria-label="Main navigation">
+      {% if not request.key_access %}
+      <a href="{% url 'dashboard' %}" {% if route == 'dashboard' %}aria-current="page"{% endif %}>
+        <span class="nav-icon dashboard-icon" aria-hidden="true"></span> Dashboard
+      </a>
+      <a href="{% url 'activity' %}" {% if route == 'activity' %}aria-current="page"{% endif %}>
+        <span class="nav-icon activity-icon" aria-hidden="true"></span> Activity
+      </a>
+      <a href="{% url 'directory' %}" {% if route == 'directory' or 'directory_connection_' in route or route == 'directory_sample_new' or route == 'directory_sync_schedule' %}aria-current="page"{% endif %}>
         <span class="nav-icon directory-icon" aria-hidden="true"></span> Remote User Sources
       </a>
-      <a href="{% url 'remote_users' %}" {% if request.resolver_match.url_name == 'remote_users' %}aria-current="page"{% endif %}>
+      {% endif %}
+      {% if not request.key_access or request.key_access.remote %}
+      <a href="{% url 'remote_users' %}" {% if route == 'remote_users' or route == 'edit_remote_psk' or route == 'reset_remote_psk' %}aria-current="page"{% endif %}>
         <span class="nav-icon local-icon" aria-hidden="true"></span> Remote Users
       </a>
-      <a href="{% url 'local_users' %}" {% if request.resolver_match.url_name == 'local_users' or request.resolver_match.url_name == 'local_preview' %}aria-current="page"{% endif %}>
-        <span class="nav-icon local-icon" aria-hidden="true"></span> Local users
+      {% endif %}
+      {% if not request.key_access or request.key_access.local %}
+      <a href="{% url 'local_users' %}" {% if route == 'local_users' or route == 'local_preview' or route == 'local_psk' or route == 'reset_local_psk' or 'local_user_' in route %}aria-current="page"{% endif %}>
+        <span class="nav-icon local-icon" aria-hidden="true"></span> Local Users
       </a>
-      <a href="{% url 'user_groups' %}" {% if request.resolver_match.url_name == 'user_groups' or 'group_' in request.resolver_match.url_name %}aria-current="page"{% endif %}>
+      {% endif %}
+      {% if not request.key_access %}
+      <a href="{% url 'user_groups' %}" {% if route == 'user_groups' or 'group_' in route %}aria-current="page"{% endif %}>
         <span class="nav-icon local-icon" aria-hidden="true"></span> User Groups
       </a>
-      <a href="{% url 'infrastructure' %}" {% if request.resolver_match.url_name == 'infrastructure' or request.resolver_match.url_name == 'placement_preview' or 'fortigate_' in request.resolver_match.url_name or 'deployment_policy_' in request.resolver_match.url_name %}aria-current="page"{% endif %}>
-        <span class="nav-icon directory-icon" aria-hidden="true"></span> Infrastructure
+      <a href="{% if user.is_superuser %}{% url 'infrastructure' %}{% else %}{% url 'placement_preview' %}{% endif %}" {% if route == 'infrastructure' or route == 'placement_preview' or 'fortigate_' in route or 'deployment_policy_' in route %}aria-current="page"{% endif %}>
+        <span class="nav-icon directory-icon" aria-hidden="true"></span> {% if user.is_superuser %}Infrastructure{% else %}Capacity planning{% endif %}
+      </a>
+      {% endif %}
+    </nav>
+    {% if user.is_superuser %}
+    <nav id="settings-navigation" class="settings-nav" aria-label="Settings">
+      <a href="{% url 'operators' %}" {% if route == 'operators' or 'operator_' in route or 'email_' in route or 'psk_delivery_' in route or route == 'local_updates' or route == 'backup_settings' %}aria-current="page"{% endif %}>
+        <span class="nav-icon settings-icon" aria-hidden="true"></span> Settings
       </a>
     </nav>
+    {% endif %}
+    {% endwith %}
     <form class="sign-out" action="{% url 'logout' %}" method="post">
       {% csrf_token %}
       <span class="account-name">{{ user.get_username }}</span>

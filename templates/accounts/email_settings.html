@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Email settings · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Email</h1><p class="muted">Configure SMTP and notifications for FortiGate removal approval.</p></div>
+  {% if configured %}
+  <form method="post" action="{% url 'email_test' %}">
+    {% csrf_token %}
+    <button class="button secondary" type="submit">Send test email</button>
+  </form>
+  {% endif %}
+</header>
+{% include "accounts/settings_links.html" with settings_section="email" %}
+<form class="card editor stack" method="post">
+  {% csrf_token %}
+  {{ form.non_field_errors }}
+  {% for field in form %}
+  <div>
+    {% if field.name == "enabled" %}
+    <label class="check">{{ field }} {{ field.label }}</label>
+    {% else %}
+    {{ field.label_tag }}{{ field }}
+    {% endif %}
+    {{ field.errors }}
+    {% if field.help_text %}<p id="{{ field.auto_id }}_helptext" class="helptext">{{ field.help_text }}</p>{% endif %}
+    {% if field.name == "password" and configured %}<p class="helptext">Leave blank to keep the saved password for this connection.</p>{% endif %}
+  </div>
+  {% endfor %}
+  <p class="muted">Test emails use the last saved configuration and go to the listed recipients.</p>
+  <div class="actions"><button class="button primary" type="submit">Save email settings</button></div>
+</form>
+{% endblock %}

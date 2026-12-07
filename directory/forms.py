@@ -31,7 +31,7 @@ class PreviewForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.run = run
         self.fields["revision"].initial = run.pk
-        self.fields["group"].queryset = run.groups.order_by("email")
+        self.fields["group"].queryset = run.groups.order_by("name", "email", "external_id")
         self.fields["org_unit"].queryset = run.org_units.order_by("path")
 
     def clean(self):

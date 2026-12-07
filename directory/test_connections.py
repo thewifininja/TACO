@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 from pathlib import Path
 from secrets import token_hex
 from tempfile import TemporaryDirectory
@@ -10,6 +11,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from .connections import ManagedDirectory
 from .models import DirectoryConnection, SyncRun
@@ -78,6 +80,18 @@ class DirectoryConnectionTests(TestCase):
         self.assertEqual(
             self.client.get(reverse("remote_users"), {"source": students.source}).context["page"].paginator.count, 0,
         )
+
+    def test_source_list_shows_last_success_even_after_a_failed_run(self):
+        now = timezone.now().replace(microsecond=0)
+        staff = DirectoryConnection.objects.create(name="Staff", next_sync_at=now + timedelta(hours=1))
+        students = DirectoryConnection.objects.create(name="Students")
+        successful_at = now - timedelta(hours=1)
+        SyncRun.objects.create(source=staff.source, status=SyncRun.Status.SUCCEEDED, finished_at=successful_at)
+        SyncRun.objects.create(source=staff.source, status=SyncRun.Status.FAILED, finished_at=now)
+        response = self.client.get(reverse("directory"))
+        self.assertEqual(response.context["source_rows"], [(staff, successful_at), (students, None)])
+        self.assertContains(response, f'datetime="{staff.next_sync_at.isoformat()}"')
+        self.assertNotContains(response, f'datetime="{now.isoformat()}"')
 
     def test_disable_cancels_work_and_preserves_connection_identity(self):
         connection = self.create_connection("Staff", "Cstaff")

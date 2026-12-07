@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% block title %}{% if connection %}Edit directory connection{% elif sample %}Add sample source{% else %}Add Google Workspace{% endif %} · TACO{% endblock %}
+{% block title %}{% if connection %}Edit directory connection{% elif sample %}Add sample source{% elif entra %}Add Microsoft Entra ID{% else %}Add Google Workspace{% endif %} · TACO{% endblock %}
 {% block content %}
 <header class="page-heading">
   <div>
-    <h1>{% if connection %}Edit connection{% elif sample %}Add sample source{% else %}Add Google Workspace{% endif %}</h1>
-    <p class="muted">{% if sample %}Use sample users, groups, and OUs to test mappings without connecting a tenant.{% else %}Read-only sync of users, groups, and organizational units.{% endif %}</p>
+    <h1>{% if connection %}Edit connection{% elif sample %}Add sample source{% elif entra %}Add Microsoft Entra ID{% else %}Add Google Workspace{% endif %}</h1>
+    <p class="muted">{% if sample %}Use sample users, groups, and OUs to test mappings without connecting a tenant.{% elif entra %}Read-only sync of users, groups, and direct group memberships.{% else %}Read-only sync of users, groups, and organizational units.{% endif %}</p>
   </div>
+  {% if connection %}<a class="button secondary sync-destructive" href="{% url 'directory_connection_delete' connection.pk %}">Delete source</a>{% endif %}
 </header>
 <div class="connection-layout">
   <form class="card editor stack" method="post" enctype="multipart/form-data">
@@ -17,7 +18,7 @@
       {% else %}
       <div>
         {{ field.label_tag }}{{ field }}{{ field.errors }}
-        {% if field.name == "service_account_key" and connection %}<p class="muted">Leave empty to keep the stored key.</p>{% endif %}
+        {% if connection %}{% if field.name == "service_account_key" or field.name == "client_secret" %}<p class="muted">Leave empty to keep the stored credential.</p>{% endif %}{% endif %}
       </div>
       {% endif %}
     {% endfor %}
@@ -36,7 +37,18 @@
       <a class="button secondary" href="{{ cancel_url }}">Cancel</a>
     </div>
   </form>
-  {% if not sample %}<aside class="card directory-guide">
+  {% if entra %}
+  <aside class="card directory-guide">
+    <h2>Microsoft Entra setup</h2>
+    <ol>
+      <li>Register a single-tenant application and create a client secret. Copy its value.</li>
+      <li>Grant the Microsoft Graph application permissions <code>User.Read.All</code> and <code>GroupMember.Read.All</code>. Have a tenant administrator grant consent.</li>
+      <li>Save the connection and choose <strong>Sync directory</strong> before mapping groups.</li>
+    </ol>
+    <p class="muted">Add <code>Member.Read.Hidden</code> if the directory has groups with hidden membership. TACO imports direct memberships.</p>
+    <p><a class="button secondary" href="https://learn.microsoft.com/en-us/graph/auth-v2-service" target="_blank" rel="noopener noreferrer">Microsoft setup instructions</a></p>
+  </aside>
+  {% elif not sample %}<aside class="card directory-guide">
     <h2>Google setup</h2>
     <ol>
       <li>Enable the Admin SDK API in Google Cloud.</li>
@@ -44,7 +56,7 @@
     </ol>
     <ul class="scope-list">{% for scope in scopes %}<li><code>{{ scope }}</code></li>{% endfor %}</ul>
     <p class="muted">Use a delegated administrator with read-only directory privileges. After saving, choose <strong>Sync directory</strong> to verify the connection.</p>
-    <p><a href="https://developers.google.com/workspace/guides/create-credentials" target="_blank" rel="noopener noreferrer">Google setup instructions</a></p>
+    <p><a class="button secondary" href="https://developers.google.com/workspace/guides/create-credentials" target="_blank" rel="noopener noreferrer">Google setup instructions</a></p>
   </aside>{% endif %}
 </div>
 {% endblock %}

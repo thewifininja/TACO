@@ -7,6 +7,9 @@
     <p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p>
   </div>
 </header>
+{% if inventory_error %}
+<p class="notice" role="alert">TACO needs live FortiGate inventory to save this policy. {{ inventory_error }}</p>
+{% endif %}
 <form method="post" class="card editor stack policy-editor" novalidate>
   {% csrf_token %}
   {{ form.non_field_errors }}
@@ -32,6 +35,20 @@
     </div>
   </fieldset>
 
+  <fieldset class="policy-fields policy-provisioning">
+    <legend>Provisioning</legend>
+    <div data-policy-group="local">
+      <label class="policy-toggle">{{ form.auto_provision_local }}<span>{{ form.auto_provision_local.label }}</span></label>
+      {{ form.auto_provision_local.errors }}
+      <p class="muted policy-toggle-help">TACO adds keys for eligible users within this policy’s VLAN, group, and capacity settings.</p>
+    </div>
+    <div data-policy-group="remote">
+      <label class="policy-toggle">{{ form.deliver_new_remote_keys }}<span>{{ form.deliver_new_remote_keys.label }}</span></label>
+      {{ form.deliver_new_remote_keys.errors }}
+      <p class="muted policy-toggle-help">TACO queues the email after FortiGate verifies the user’s first key.</p>
+    </div>
+  </fieldset>
+
   <details class="policy-advanced" {% if form.show_advanced %}open{% endif %}>
     <summary>Advanced placement</summary>
     <div class="stack policy-advanced-content">
@@ -51,11 +68,11 @@
           <legend>{{ form.approved_groups.label }}</legend>
           {{ form.approved_groups }}
         </fieldset>
-        {% else %}
-        <p class="muted">The last scan found no existing groups to approve.</p>
+        {% elif not inventory_error %}
+        <p class="muted">This FortiGate profile has no existing groups to approve.</p>
         {% endif %}
         {{ form.approved_groups.errors }}
-        <div><label class="check">{{ form.allow_create }} {{ form.allow_create.label }}</label>{{ form.allow_create.errors }}</div>
+        <div><label class="policy-toggle">{{ form.allow_create }}<span>{{ form.allow_create.label }}</span></label>{{ form.allow_create.errors }}</div>
         <div class="policy-group-prefix{% if form.prefix.errors %} has-errors{% endif %}">
           {% include "infrastructure/policy_field.html" with field=form.prefix %}
         </div>

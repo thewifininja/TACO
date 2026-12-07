@@ -63,6 +63,24 @@ class FortiGateDiscoveryTests(SimpleTestCase):
                 self.assertEqual(key["concurrent-client-limit-type"], mode)
                 self.assertEqual(key.get("concurrent-clients"), maximum)
 
+    def test_targeted_client_limit_script_contains_no_passphrase_or_other_entry(self):
+        from base64 import b64decode
+
+        from .fortigate import update_key_client_limit
+
+        with patch("infrastructure.fortigate.request_mpsk_json", return_value={"status": "success"}) as request:
+            update_key_client_limit("https://gate.example.test", "root", "token", None, "Campus", "Lab", "test-key", "specified", 2)
+            with self.assertRaisesMessage(DiscoveryError, "cannot be used"):
+                update_key_client_limit(
+                    "https://gate.example.test", "root", "token", None, "Campus", "Lab", 'key"\nend', "specified", 2,
+                )
+        request.assert_called_once()
+        path = request.call_args.args[-1]
+        self.assertEqual(path, "/api/v2/monitor/system/config-script/upload")
+        commands = b64decode(request.call_args.kwargs["data"]["file_content"]).decode()
+        self.assertIn('edit "test-key"\nset concurrent-client-limit-type specified\nset concurrent-clients 2', commands)
+        self.assertNotIn("passphrase", commands)
+
     def test_key_check_inventory_exposes_only_key_names(self):
         payload = {"status": "success", "results": [{
             "name": "Campus", "mpsk-group": [{
@@ -217,7 +235,7 @@ class FortiGateOnboardingTests(TestCase):
         inventory = {"profiles": [{"name": "Campus", "groups": [
             {"name": "Students", "vlan": 912, "key_count": 7},
         ]}]}
-        with patch("infrastructure.views.discover", return_value=inventory) as discover_mock:
+        with patch("infrastructure.profile.discover", return_value=inventory) as discover_mock:
             self.assertRedirects(self.client.post(url, {"action": "scan"}), url)
             discover_mock.assert_called_once_with(
                 "https://192.0.2.1:8443", "school", "example-token", None, skip_certificate_validation=False,
@@ -240,7 +258,7 @@ class FortiGateOnboardingTests(TestCase):
 
         target = self.save_connection()
         url = reverse("fortigate_profile", args=[target.pk])
-        with patch("infrastructure.views.create_profile") as create:
+        with patch("infrastructure.profile.create_profile") as create:
             response = self.client.post(url, {"action": "create", "name": "TACO-Staff"})
             self.assertContains(response, "This field is required.")
             create.assert_not_called()
@@ -282,7 +300,7 @@ class FortiGateOnboardingTests(TestCase):
         })
         self.assertRedirects(response, profile)
         self.assertContains(self.client.get(profile), "Certificate validation is off")
-        with patch("infrastructure.views.discover", return_value={"profiles": []}) as scan:
+        with patch("infrastructure.profile.discover", return_value={"profiles": []}) as scan:
             self.assertRedirects(self.client.post(profile, {"action": "scan"}), profile)
             self.assertTrue(scan.call_args.kwargs["skip_certificate_validation"])
 
@@ -298,6 +316,7 @@ class FortiGateOnboardingTests(TestCase):
             {"name": "Staff", "vlan": 911, "key_count": 25},
         ]}]}
         target.save()
+        self.enterContext(patch("infrastructure.views.profile_request", side_effect=lambda selected: selected.inventory))
         students = LocalGroup.objects.create(name="Students")
         url = reverse("deployment_policy_new", args=[target.pk])
         new_page = self.client.get(url)
@@ -362,3 +381,57 @@ class FortiGateOnboardingTests(TestCase):
         self.assertContains(self.client.post(url, {**data, "approved_groups": []}), "selected FortiGate profile changed")
         self.assertEqual(DeploymentPolicy.objects.count(), 1)
         self.assertEqual(self.client.get(preview_url).status_code, 404)
+
+    def test_policy_choices_use_live_groups_and_save_rechecks_that_they_still_exist(self):
+        from directory.models import DirectoryConnection, LocalGroup, RemoteUserGroup
+
+        from .models import DeploymentPolicy
+
+        target = self.save_connection()
+        target.profile = "Campus"
+        target.inventory = {"profiles": [{"name": "Campus", "groups": [
+            {"name": "Deleted-001", "vlan": 210, "key_count": 1},
+        ]}]}
+        target.save()
+        local_group = LocalGroup.objects.create(name="Guests")
+        url = reverse("deployment_policy_new", args=[target.pk])
+        live = {"profiles": [{"name": "Campus", "groups": [
+            {"name": "Present-001", "vlan": 210, "key_count": 1},
+        ]}]}
+        with patch("infrastructure.views.profile_request", return_value=live) as discover:
+            form = self.client.get(url)
+            self.assertContains(form, "Present-001")
+            self.assertNotContains(form, "Deleted-001")
+            discover.assert_called_once_with(target)
+            fields = {
+                "name": "Guest access", "user_group": f"local:{local_group.pk}", "priority": 10, "vlan": 210,
+                "target_context": form.context["form"].initial["target_context"], "group_limit": 100,
+                "group_headroom": 0, "max_profile_groups": 10, "max_profile_keys": 500,
+                "approved_groups": ["Present-001"],
+            }
+            live["profiles"][0]["groups"] = []
+            missing = self.client.post(url, fields)
+            self.assertContains(missing, "Present-001 is no longer available")
+            self.assertFalse(DeploymentPolicy.objects.exists())
+
+            discover.side_effect = DiscoveryError("Could not reach FortiGate.")
+            offline = self.client.post(url, {**fields, "approved_groups": []})
+            self.assertContains(offline, "TACO needs live FortiGate inventory to save this policy")
+            self.assertNotContains(offline, "Deleted-001")
+            self.assertFalse(DeploymentPolicy.objects.exists())
+            discover.side_effect = None
+            approved = {**fields, "approved_groups": [], "allow_create": "on", "prefix": "Guests",
+                        "auto_provision_local": "on", "deliver_new_remote_keys": "on"}
+            response = self.client.post(url, approved)
+            self.assertRedirects(response, reverse("fortigate_policies", args=[target.pk]))
+            remote = RemoteUserGroup.objects.create(name="Remote guests", connection=DirectoryConnection.objects.create(name="Sample"))
+            response = self.client.post(url, {**approved, "name": "Remote access", "user_group": f"remote:{remote.pk}"})
+            self.assertRedirects(response, reverse("fortigate_policies", args=[target.pk]))
+        policy = DeploymentPolicy.objects.get(local_group=local_group)
+        self.assertTrue(policy.allow_create)
+        self.assertTrue(policy.auto_provision_local)
+        self.assertFalse(policy.deliver_new_remote_keys)
+        self.assertEqual(policy.approved_groups, [])
+        remote_policy = DeploymentPolicy.objects.get(remote_group=remote)
+        self.assertTrue(remote_policy.deliver_new_remote_keys)
+        self.assertFalse(remote_policy.auto_provision_local)

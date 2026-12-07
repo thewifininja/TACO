@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} · TACO{% endblock %}
 {% block content %}
-<header class="page-heading"><h1>{{ title }}</h1></header>
+<header class="page-heading">
+  <h1>{{ title }}</h1>
+  {% if group and user.is_superuser %}<a class="button secondary sync-destructive" href="{% url 'local_group_delete' group.pk %}">Delete group</a>{% endif %}
+</header>
 {% if needs_source %}
 <section class="card editor stack">
   <p class="muted">Add a remote user source before creating a remote group.</p>

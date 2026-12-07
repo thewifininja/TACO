@@ -47,3 +47,23 @@ class SampleConnectionForm(forms.ModelForm):
         model = DirectoryConnection
         fields = ["name", "enabled"]
         labels = {"name": "Connection name"}
+
+
+class EntraConnectionForm(forms.ModelForm):
+    tenant_id = forms.UUIDField(label="Directory (tenant) ID")
+    client_id = forms.UUIDField(label="Application (client) ID")
+    client_secret = forms.CharField(
+        label="Client secret value", max_length=1024, widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+
+    class Meta:
+        model = DirectoryConnection
+        fields = ["name", "tenant_id", "client_id", "enabled"]
+        labels = {"name": "Connection name"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.instance._state.adding:
+            self.fields["tenant_id"].disabled = True
+            self.fields["client_secret"].required = False
+        self.order_fields(["name", "tenant_id", "client_id", "client_secret", "enabled"])

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% load static tz %}
+{% block title %}Activity · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Activity</h1><p class="muted">Directory syncs, saved FortiGate previews, and operator actions.</p></div>
+</header>
+<section class="card table-card operator-list-card viewport-list">
+  {% url 'activity' as list_url %}
+  <div class="section-heading operator-list-toolbar">
+    {% include "components/list_search.html" with search_url=list_url search_field=filters.search %}
+    <div class="actions">
+      <span class="muted">{{ page.paginator.count }} event{{ page.paginator.count|pluralize }}</span>
+      {% if has_filters or filters.errors %}<a class="button secondary" href="{{ list_url }}">Clear filters</a>{% endif %}
+    </div>
+  </div>
+  {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}
+  <div class="table-scroll operator-list-scroll" role="region" aria-label="Activity timeline" tabindex="0">
+    <table>
+      <thead><tr>
+        <th scope="col">Time</th>
+        <th scope="col" aria-label="Event">{% include "components/column_filter.html" with heading="Event" field=filters.kind %}</th>
+        <th scope="col">Target</th><th scope="col">Actor</th>
+        <th scope="col" aria-label="Status">{% include "components/column_filter.html" with heading="Status" field=filters.status align_end=True %}</th>
+        <th scope="col">Details</th>
+      </tr></thead>
+      <tbody>
+        {% for row in page %}
+        <tr>
+          <td class="timestamp"><time data-local-time datetime="{{ row.activity_when|utc|date:'c' }}">{{ row.activity_when|utc|date:"M j, Y · H:i T" }}</time></td>
+          <td><strong>{{ row.activity_action }}</strong>{% if row.type_label != row.activity_action %}<div class="muted">{{ row.type_label }}</div>{% endif %}</td>
+          <td>{{ row.activity_subject }}{% if row.activity_detail %}<div class="muted">{{ row.activity_detail }}</div>{% endif %}</td>
+          <td>{{ row.activity_actor|default:"—" }}</td>
+          <td><span class="status {{ row.activity_status }}">{{ row.status_label }}</span></td>
+          <td>{% if row.url %}<a class="button secondary row-action" href="{{ row.url }}" aria-label="View details for {{ row.activity_action }} on {{ row.activity_subject }}">View details</a>{% else %}—{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="muted">{% if has_filters %}No activity matches these filters.{% else %}No activity has been recorded yet.{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include "components/pagination.html" %}
+</section>
+{% include "components/list_script.html" %}
+<script src="{% static 'local-time.js' %}" defer></script>
+{% endblock %}

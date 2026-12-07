@@ -9,14 +9,17 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_safe
 
-from credentials import psk
+from accounts.activity import record_activity
+from credentials import delivery, psk
 from credentials.forms import (
     GeneratePskForm, KeyConstraintsForm, ManualKeySettingsForm, ManualPskForm, PskGenerationSettingsForm,
 )
 from credentials.models import LocalPsk, PskEvent
+from infrastructure.models import FortiGateKeyPlacement
+from infrastructure.preview_events import active_policies, queue_profiles
 from taco.views import require_operator
 
-from . import local_bulk
+from . import deletion, local_bulk
 from .local_forms import LocalIdentityForm, LocalPreviewForm, LocalUsersFilter
 from .models import LocalGroup, LocalIdentity
 from .policy import evaluate_local
@@ -27,11 +30,13 @@ from .policy import evaluate_local
 @require_safe
 def local_users(request):
     require_operator(request)
-    filters = LocalUsersFilter(request.GET, can_view_psk=request.user.is_superuser)
+    access = request.key_access
+    show_keys = request.user.is_superuser or bool(access and access.local)
+    filters = LocalUsersFilter(request.GET, can_view_psk=show_keys)
     context = filters.table_context()
     values = filters.cleaned_data
     identities = LocalIdentity.objects.prefetch_related("groups")
-    if request.user.is_superuser:
+    if show_keys:
         identities = identities.annotate(
             has_psk=Exists(LocalPsk.objects.filter(identity_id=OuterRef("pk"))),
         )
@@ -52,7 +57,8 @@ def local_users(request):
         else:
             identities = identities.filter(has_psk=True, enabled=key_state == "available")
     return render(request, "directory/local_users.html", {
-        **context, "identities": list(identities),
+        **context, "identities": list(identities), "show_keys": show_keys,
+        "can_reveal_key": request.user.is_superuser or bool(access and access.reveal_local),
     })
 
 
@@ -64,6 +70,9 @@ def local_user_bulk_edit(request):
     action = request.POST.get("action")
     if action == "generate" and not request.user.is_superuser:
         raise PermissionDenied
+    if action == "generate" and request.POST.get("replace") == "on":
+        messages.error(request, "Use Preview key regeneration to approve replacement of existing keys.")
+        return redirect("local_users")
     token = request.POST.get("selection")
     try:
         if action == "review":
@@ -90,14 +99,13 @@ def local_user_bulk_edit(request):
         )
 
     error = None
-    replace = request.POST.get("replace") == "on"
     try:
         if action in {"enable", "disable"}:
             message = local_bulk.apply_bulk_edit(selection, action, request.user)
         elif action in {"add_groups", "remove_groups"} and group_form.is_valid():
             message = local_bulk.apply_bulk_edit(selection, action, request.user, groups=group_form.cleaned_data["groups"])
         elif action == "generate" and generator.is_valid():
-            message = local_bulk.apply_bulk_edit(selection, action, request.user, generator=generator, replace=replace)
+            message = local_bulk.apply_bulk_edit(selection, action, request.user, generator=generator)
         elif action not in {"review", "add_groups", "remove_groups", "generate"}:
             return render(request, "400.html", status=400)
         else:
@@ -114,7 +122,6 @@ def local_user_bulk_edit(request):
         "group_form": group_form,
         "has_groups": LocalGroup.objects.exists(),
         "generate_form": generator,
-        "replace": replace,
         "error": error,
     })
 
@@ -174,12 +181,21 @@ def edit_user_psk(request, identity, action, *, legacy):
                     else:
                         value = data["key"]
                         event = PskEvent.Action.MANUAL
-                    psk.save(identity.pk, request.user, value, event, data["revision"])
+                    psk.save(
+                        identity.pk, request.user, value, event, data["revision"],
+                        email_after_deployment=data["email_after_deployment"],
+                    )
+                    if data["email_after_deployment"]:
+                        messages.success(request, "Wi-Fi key saved. Email will wait for confirmed deployment.")
                     return redirect(psk_editor_url(identity.pk, legacy=legacy))
             else:
                 return render(request, "400.html", status=400)
     except psk.PskError as exc:
-        error = str(exc)
+        bound_form = {"constraints": constraints_form, "generate": generate_form, "manual": manual_form}.get(action)
+        if bound_form is not None:
+            bound_form.add_error(None, str(exc))
+        else:
+            error = str(exc)
 
     return {
         "credential": credential,
@@ -188,6 +204,7 @@ def edit_user_psk(request, identity, action, *, legacy):
         "generate_form": generate_form,
         "manual_form": manual_form,
         "constraints_form": constraints_form,
+        "can_email_key": identity.enabled and delivery.valid_recipient(identity.email) and delivery.delivery_available(),
         "error": error,
     }
 
@@ -196,11 +213,13 @@ def edit_user_psk(request, identity, action, *, legacy):
 @never_cache
 @sensitive_post_parameters("manual-key")
 @require_http_methods(["GET", "HEAD", "POST"])
+@transaction.atomic
 def local_user_edit(request, pk=None, *, psk_only=False):
     require_operator(request)
-    identity = get_object_or_404(LocalIdentity, pk=pk) if pk is not None else None
-    psk_enabled = identity is not None and identity.enabled
     posted = request.method == "POST"
+    identities = LocalIdentity.objects.select_for_update() if posted else LocalIdentity.objects.all()
+    identity = get_object_or_404(identities, pk=pk) if pk is not None else None
+    psk_enabled = identity is not None and identity.enabled
     action = request.POST.get("action", "" if psk_only else None) if posted else None
     if (psk_only or action is not None) and (identity is None or not request.user.is_superuser):
         raise PermissionDenied
@@ -210,8 +229,15 @@ def local_user_edit(request, pk=None, *, psk_only=False):
             return context
     else:
         context = {}
+    email_delivery = request.user.is_superuser and delivery.delivery_available()
+    waiting_for_first_key = identity is None or not FortiGateKeyPlacement.objects.filter(
+        local_key__identity=identity, deployed_revision__isnull=False,
+    ).exists()
+    pending_email = bool(identity and identity.first_key_email_recipient)
+    can_request_email = request.user.is_superuser and (pending_email or email_delivery and waiting_for_first_key)
     form = LocalIdentityForm(
         request.POST if posted and action is None else None, instance=identity,
+        can_request_email=can_request_email, delivery_enabled=email_delivery,
     )
     mode = "none"
     if form.is_bound:
@@ -243,14 +269,25 @@ def local_user_edit(request, pk=None, *, psk_only=False):
                 else:
                     value, action = manual_key_form.cleaned_data["key"], PskEvent.Action.MANUAL
                 psk.save(record.pk, request.user, value, action, expected_revision=0)
+                record_activity(request.user, "Local user created", record.display_name)
 
             try:
                 if save_form(form, request, "Local user and Wi-Fi PSK saved.", after_save=save_key):
                     return redirect(psk_editor_url(form.instance.pk))
             except psk.PskError as error:
                 form.add_error(None, str(error))
-    elif form.is_bound and save_form(form, request, "Local user saved."):
-        return redirect("local_users")
+    elif form.is_bound:
+        previous_groups = list(identity.groups.values_list("pk", flat=True)) if identity else []
+
+        def queue_affected_profiles(record):
+            if form.has_changed():
+                record_activity(request.user, "Local user saved" if identity else "Local user created", record.display_name)
+                queue_profiles(active_policies().filter(
+                    Q(local_group_id__in=previous_groups) | Q(local_group__identities=record),
+                ))
+
+        if save_form(form, request, "Local user saved.", after_save=queue_affected_profiles):
+            return redirect("local_users")
     if identity and request.user.is_superuser and action is None:
         context = edit_user_psk(request, identity, None, legacy=psk_only)
     return render(request, "directory/local_edit.html", {
@@ -264,6 +301,21 @@ def local_user_edit(request, pk=None, *, psk_only=False):
         "manual_key_form": manual_key_form,
         "psk_mode": mode,
     })
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def local_user_delete(request, pk):
+    require_operator(request)
+    if not request.user.is_superuser:
+        raise PermissionDenied
+    return deletion.confirm(
+        request, queryset=LocalIdentity.objects.all(), pk=pk, label="local user", subject="username",
+        description="This permanently removes the user, their group memberships, and their stored Wi-Fi key from TACO.",
+        edit_route="local_user_edit", destination="local_users", placements=deletion.local_placements,
+        delete=deletion.delete_local,
+    )
 
 
 @login_required

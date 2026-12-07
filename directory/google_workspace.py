@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from urllib.parse import quote
 
 from google.auth.exceptions import GoogleAuthError
@@ -18,6 +18,7 @@ from .providers import (
 
 
 BASE_URL = "https://admin.googleapis.com/admin/directory/v1"
+IMPORT_WINDOW = 1800
 SCOPES = tuple(
     f"https://www.googleapis.com/auth/admin.directory.{resource}.readonly"
     for resource in ("user", "group", "group.member", "orgunit")
@@ -115,25 +116,34 @@ class WorkspaceDirectory:
 class DirectoryAPI:
     def __init__(self, session):
         self.session = session
-        self.deadline = monotonic() + 300
+        self.deadline = monotonic() + IMPORT_WINDOW
 
-    def list_records(self, path, collection, kind, **params):
-        seen_tokens = set()
-        while True:
+    def page(self, path, params):
+        for attempt in range(5):
             remaining = self.deadline - monotonic()
             if remaining <= 0:
-                raise DirectoryImportError("Google sync exceeded the five-minute import window.")
+                raise DirectoryImportError("Google sync exceeded the import window.")
             with self.session.get(
                 f"{BASE_URL}/{path}", params=params, timeout=min(15, remaining),
                 max_allowed_time=remaining, allow_redirects=False,
             ) as response:
-                if response.status_code != 200:
+                status = response.status_code
+                if status == 200:
+                    return response.json()
+                if status not in {429, 500, 502, 503, 504} or attempt == 4:
                     raise DirectoryImportError(
-                        f"Google Directory API returned HTTP {response.status_code}. "
-                        "Check the Workspace connection and try again."
+                        f"Google Directory API returned HTTP {status}. Check the Workspace connection and try again."
                     )
-                page = response.json()
+                retry_after = response.headers.get("Retry-After", "")
+            delay = max(2 ** attempt, int(retry_after) if retry_after.isdecimal() and len(retry_after) < 8 else 0)
+            if delay >= self.deadline - monotonic():
+                raise DirectoryImportError("Google requested a retry beyond the import window.")
+            sleep(delay)
 
+    def list_records(self, path, collection, kind, **params):
+        seen_tokens = set()
+        while True:
+            page = self.page(path, params)
             expected_kinds = (f"directory#{kind}", f"admin#directory#{kind}")
             if not isinstance(page, dict) or page.get("kind") not in expected_kinds:
                 raise DirectoryImportError("Google returned an unexpected directory response.")

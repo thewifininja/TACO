@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Delete {{ label }} · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Delete {{ label }}</h1><p class="muted">{{ name }}</p></div>
+</header>
+<form class="card editor stack" method="post">
+  {% csrf_token %}
+  {% if issues %}
+    <ul class="notice" role="alert">{% for issue in issues %}<li>{{ issue }}</li>{% endfor %}</ul>
+  {% endif %}
+  <p>{{ description }}</p>
+  {% if selected_names %}
+  <details class="policy-advanced" open>
+    <summary>Selected records</summary>
+    <ul class="policy-advanced-content">{% for item in selected_names %}<li>{{ item }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% if policy_count %}<p>{{ policy_count }} linked deployment polic{{ policy_count|pluralize:"y,ies" }} will also be deleted.</p>{% endif %}
+  {% if placement_count %}
+  <div>
+    <p>The worker will attempt to remove {{ placement_count }} tracked Wi-Fi key placement{{ placement_count|pluralize }}. Failures appear on the Dashboard.</p>
+    <ul>{% for target, vdom, profile in retirement_scopes %}<li>{{ target }} · {{ vdom }} · {{ profile }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  <input type="hidden" name="approval" value="{{ approval }}">
+  <div class="actions">
+    <button class="button secondary sync-destructive" type="submit">Delete {{ label }}</button>
+    <a class="button secondary" href="{{ cancel_url }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

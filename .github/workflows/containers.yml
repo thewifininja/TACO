@@ -11,21 +11,39 @@ permissions:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    name: Verify (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Start the pilot
         run: |
           ./scripts/init-secrets.sh
-          docker compose build web
+          docker build -t taco:local \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.version=$GITHUB_REF_NAME" .
           docker compose up -d --no-build --wait --wait-timeout 120
-          curl --fail --silent http://127.0.0.1:8000/healthz/
-          curl --fail --silent --location http://localhost:8000/sign-in/ | grep -F 'Create an administrator'
+          curl --fail --silent --cacert secrets/tls.crt https://127.0.0.1:8000/healthz/
+          curl --fail --silent --cacert secrets/tls.crt --location https://localhost:8000/sign-in/ | grep -F 'Create an administrator'
       - name: Test the application on PostgreSQL
         run: |
           docker compose exec -T db psql -U postgres -d taco -c 'ALTER ROLE taco CREATEDB'
-          docker compose exec -T -e TACO_ALLOWED_HOSTS=testserver web python manage.py test
+          docker build -t taco:ci-tests - <<'DOCKERFILE'
+          FROM taco:local
+          USER root
+          RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+          USER 10001:10001
+          DOCKERFILE
+          TACO_IMAGE=taco:ci-tests docker compose run -T --rm --no-deps \
+            -e TACO_ALLOWED_HOSTS=testserver -e TACO_TEST_POSTGRES=1 web python manage.py test --settings=taco.test_settings
           docker compose exec -T web python manage.py makemigrations --check --dry-run
       - name: Verify the separate worker
         run: |
@@ -39,6 +57,72 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: Verify PostgreSQL backup, restore, and upgrade
+        run: |
+          docker compose exec -T db createdb -U postgres -O taco taco_ci_backup
+          docker compose exec -T db createdb -U postgres -O taco taco_ci_restored
+          docker compose exec -T -e POSTGRES_DB=taco_ci_backup web python manage.py shell -c '
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from django.db import connection
+          from django.db.migrations.executor import MigrationExecutor
+          from credentials import psk
+
+          executor = MigrationExecutor(connection)
+          # Build the v0.1.0-rc.1 schema before loading fixtures and upgrading.
+          previous = {
+              "accounts": "0005_smtpsettings",
+              "credentials": "0009_remove_pskdelivery_credentials_status_082b9c_idx_and_more",
+              "directory": "0009_directoryconnection_compact_old_snapshots_and_more",
+              "infrastructure": "0018_deploymentpolicy_deliver_new_remote_keys",
+          }
+          targets = [(app, previous.get(app, name)) for app, name in executor.loader.graph.leaf_nodes()]
+          executor.migrate(targets)
+          models = executor.loader.project_state(targets).apps
+          identity = models.get_model("directory", "LocalIdentity").objects.create(
+              username="backup-fixture", display_name="Backup Fixture",
+          )
+          key = psk.load_key()
+          models.get_model("credentials", "LocalPsk").objects.create(
+              identity_id=identity.pk, key_fingerprint=psk.current_key_fingerprint(key),
+              ciphertext=psk.encrypt_local(AESGCM(key), identity.pk, "Dummy recovery key 234!"),
+          )
+          models.get_model("credentials", "PskDeliverySettings").objects.create(
+              pk=1, enabled=True, subject="Guest Wi-Fi", body="Welcome, ${name}. Your key is ${link}.",
+          )'
+          docker compose exec -T db pg_dump -U postgres -Fc taco_ci_backup |
+            docker compose exec -T db pg_restore -U postgres --exit-on-error --dbname=taco_ci_restored
+          docker compose exec -T -e POSTGRES_DB=taco_ci_restored web python manage.py migrate --noinput
+          docker compose exec -T -e POSTGRES_DB=taco_ci_restored web python manage.py shell -c '
+          from credentials import psk
+          from credentials.models import LocalPsk, PskDeliverySettings
+          key = LocalPsk.objects.get(identity__username="backup-fixture")
+          assert psk.decrypt_local(key) == "Dummy recovery key 234!"
+          delivery = PskDeliverySettings.objects.get(pk=1)
+          assert delivery.subject == "Guest Wi-Fi" and not delivery.enabled
+          assert delivery.body == "Welcome, ${name}. Your key is ${key}."'
+      - name: Restart with the original deployment state
+        run: |
+          docker compose stop
+          docker compose up -d --no-build --wait --wait-timeout 120
+          curl --fail --silent --cacert secrets/tls.crt https://localhost:8000/healthz/
+      - name: Push the verified release architecture
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          ARCH: ${{ matrix.arch }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME-$ARCH"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag taco:local "$image"
+          docker push "$image"
+          if [[ -n "$DOCKERHUB_TOKEN" ]]; then
+            mirror="docker.io/thewifininja/taco:$GITHUB_REF_NAME-$ARCH"
+            printf '%s' "$DOCKERHUB_TOKEN" | docker login --username thewifininja --password-stdin
+            docker tag taco:local "$mirror"
+            docker push "$mirror"
+          fi
       - name: Show service logs on failure
         if: failure()
         run: docker compose logs --no-color --tail 50
@@ -49,19 +133,47 @@ jobs:
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: verify
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write
       packages: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Publish the tagged image to GHCR
+      - name: Publish the multi-architecture release to GHCR
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -t "$image" .
-          docker push "$image"
+          docker buildx imagetools create --tag "$image" "$image-amd64" "$image-arm64"
+          docker buildx imagetools inspect --raw "$image" |
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort == ["amd64", "arm64"]'
+      - name: Publish the multi-architecture mirror to Docker Hub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z "$DOCKERHUB_TOKEN" ]]; then
+            echo 'Docker Hub publishing is disabled until DOCKERHUB_TOKEN is configured.'
+            exit 0
+          fi
+          mirror="docker.io/thewifininja/taco:$GITHUB_REF_NAME"
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username thewifininja --password-stdin
+          docker buildx imagetools create --tag "$mirror" "$mirror-amd64" "$mirror-arm64"
+          docker buildx imagetools inspect --raw "$mirror" |
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort == ["amd64", "arm64"]'
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          release_flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            release_flags+=(--prerelease)
+          fi
+          if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$draft" == true ]]; then
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false "${release_flags[@]}"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --title "$GITHUB_REF_NAME" --notes-from-tag "${release_flags[@]}"
+          fi
