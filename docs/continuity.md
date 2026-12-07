@@ -159,6 +159,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Extended deletion to both user types, both group types, and named sources. | A confirmed deletion queues retirement of tracked FortiGate keys, preserves removal history, and surfaces failed retirements for retry from the Dashboard. Remote user exclusions persist across syncs. Verified with dummy records and simulated FortiGate inventory and errors. |
 | 2026-12-06 | Fixed retirement of keys provisioned without a FortiGate revision comment. | Reproduced the failure with the deleted lab sample source. The FortiGate rejected the script upload but accepted a scoped delete for the individual key and removed the now-empty group. Retirement verifies both outcomes and still rejects a conflicting revision or disappearance of a group containing other keys. |
 | 2026-12-06 | Made verified manual applies refresh the Dashboard and added per-profile automatic replacement for managed keys. | The replacement option covers local edits and remote bulk regeneration, runs without a manual sync, and can be enabled separately from remote provisioning. Manual key delivery now distinguishes an invalid address from a key awaiting confirmed deployment. |
+| 2026-12-06 | Added a review action to proposed local key additions that create a group. | The Profile changes row now opens the existing signed confirmation, where the administrator reviews the live group and VLAN before applying. |
 
 ## Workstation development
 

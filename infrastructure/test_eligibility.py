@@ -163,7 +163,10 @@ class SyncPreviewTests(TestCase):
             ):
                 access.return_value.__enter__.return_value = ("fixture", None)
                 psk.save(identity.pk, self.admin, "initial-passphrase", PskEvent.Action.MANUAL, 0)
-                proposal = self.client.post(self.url, {"identity": identity.pk})
+                profile_preview = self.client.get(self.url)
+                self.assertContains(profile_preview, "Review key addition")
+                self.assertContains(profile_preview, f'name="identity" value="{identity.pk}"')
+                proposal = self.client.post(f"{self.url}?view=users", {"identity": identity.pk})
                 self.assertContains(proposal, "Apply one group and key")
                 self.assertContains(proposal, "3 concurrent clients max")
                 self.assertNotContains(proposal, "initial-passphrase")
