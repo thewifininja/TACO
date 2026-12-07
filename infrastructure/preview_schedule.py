@@ -12,6 +12,7 @@ from .eligibility import evaluate_policies
 from .fortigate import DiscoveryError
 from .models import FortiGate, FortiGatePreviewRun, FortiGatePreviewSchedule
 from .ownership import scope
+from .preview_events import automatic_schedules
 from .profile import policies_for, read_inventory
 from .provisioning import ProvisioningCheckError
 from .sync_plan import build_sync_preview
@@ -101,9 +102,9 @@ def finish(run, *, result=None, error=""):
         if not error and digest is not None:
             removal_alerts.observe(schedule.target, digest, result["held_removals"], run.started_at, preview=run)
         if not error:
-            FortiGatePreviewSchedule.objects.filter(
-                Q(auto_apply=True) | Q(auto_replace=True), pk=schedule.pk, auto_claim__isnull=True, auto_issue="",
-            ).update(auto_pending_at=timezone.now())
+            automatic_schedules(FortiGatePreviewSchedule.objects.filter(
+                pk=schedule.pk, auto_claim__isnull=True, auto_issue="",
+            )).update(auto_pending_at=timezone.now())
         # Keep the last successful preview even when newer runs all fail.
         last_success = schedule.runs.filter(status=FortiGatePreviewRun.Status.SUCCEEDED).values_list("pk", flat=True).first()
         recent = list(schedule.runs.values_list("pk", flat=True)[:HISTORY_LIMIT])

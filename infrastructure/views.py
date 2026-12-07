@@ -453,6 +453,7 @@ def preview_schedule(request, pk):
 
     schedules = FortiGatePreviewSchedule.objects.select_for_update() if posted else FortiGatePreviewSchedule.objects
     schedule = schedules.filter(**ownership.scope(target)).first()
+    local_provisioning = policies_for(target).filter(auto_provision_local=True, local_group_id__isnull=False).exists()
     profile_scope = [str(pk), target.origin, target.vdom, target.profile]
     form = PreviewScheduleForm(request.POST if posted else None, initial={
         "profile_scope": signing.dumps(profile_scope, salt="fortigate-preview-schedule"),
@@ -471,7 +472,7 @@ def preview_schedule(request, pk):
             interval = form.cleaned_data["interval_minutes"]
             automatic = form.cleaned_data["auto_apply"]
             replace_only = form.cleaned_data["auto_replace"]
-            enabled = automatic or replace_only
+            enabled = automatic or replace_only or local_provisioning
             if schedule is None and (interval is not None or enabled):
                 schedule = FortiGatePreviewSchedule(**ownership.scope(target))
             if schedule is not None and interval != schedule.interval_minutes:
@@ -499,7 +500,7 @@ def preview_schedule(request, pk):
 
     runs = schedule.runs.defer("result") if schedule else FortiGatePreviewRun.objects.none()
     return render(request, "infrastructure/preview_schedule.html", {
-        "target": target, "form": form, "schedule": schedule, "runs": runs,
+        "target": target, "form": form, "schedule": schedule, "runs": runs, "local_provisioning": local_provisioning,
     })
 
 

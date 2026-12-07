@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.db import OperationalError, transaction
-from django.db.models import F, Q, Value
+from django.db.models import F, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
@@ -19,6 +19,7 @@ from . import fortigate, ownership, remote_apply, remote_removal, removal_guard
 from .eligibility import evaluate_policies
 from .models import FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGatePreviewSchedule
 from .policy_preview import preview_profile
+from .preview_events import automatic_schedules
 from .profile import fortigate_access, policies_for, profile_request
 from .provisioning import ProvisioningCheckError, effective_constraints, profile_groups
 
@@ -29,10 +30,11 @@ SCRIPT_BATCH_SIZE = 200
 
 @transaction.atomic
 def claim():
-    schedule = FortiGatePreviewSchedule.objects.select_for_update(skip_locked=True, of=("self",)).filter(
-        Q(auto_apply=True) | Q(auto_replace=True), auto_pending_at__lte=timezone.now(), auto_claim__isnull=True, auto_issue="",
+    schedules = FortiGatePreviewSchedule.objects.select_for_update(skip_locked=True, of=("self",)).filter(
+        auto_pending_at__lte=timezone.now(), auto_claim__isnull=True, auto_issue="",
         origin=F("target__origin"), vdom=F("target__vdom"), profile=F("target__profile"),
-    ).order_by("auto_pending_at", "pk").first()
+    )
+    schedule = automatic_schedules(schedules).order_by("auto_pending_at", "pk").first()
     if schedule is not None:
         schedule.auto_claim = uuid4()
         schedule.auto_started_at = timezone.now()
@@ -68,21 +70,22 @@ def writable_changes(target, policies, rows, inventory, *, remote_changes, manag
     edits = []
     for policy, changes, credentials in preview_profile(target, policies, rows, inventory):
         remote = bool(policy.remote_group_id)
-        if (remote and policy.remote_group_id not in ready_groups) or (not remote and not managed_replacements):
+        allow_add = remote_changes if remote else policy.auto_provision_local
+        if (remote and policy.remote_group_id not in ready_groups) or (not remote and not (allow_add or managed_replacements)):
             continue
         for change in changes:
             credential = credentials.get(change.person.external_id if remote else change.person.local_id)
             if credential is None:
                 continue
             placement = placements.get((remote, credential.pk))
-            if remote and remote_changes and change.action == "Add" and placement is None:
+            if allow_add and change.action == "Add" and placement is None:
                 groups[(policy.pk, change.group, change.create_group)].append((credential, change.entry))
             elif (
                 change.action in {"No change", "Update"} and placement and placement.policy_id == policy.pk
                 and placement.deployed_revision is not None and placement.vlan == policy.vlan
                 and (placement.group, placement.entry) == (change.group, change.entry)
             ):
-                if placement.deployed_revision < credential.revision and (managed_replacements or remote_changes):
+                if placement.deployed_revision < credential.revision and (managed_replacements or (remote and remote_changes)):
                     revision = live_groups[change.group].get("key_revisions", {}).get(change.entry)
                     if revision is None or revision == placement.deployed_revision:
                         edits.append((policy, credential, placement, "replace"))
@@ -93,15 +96,30 @@ def writable_changes(target, policies, rows, inventory, *, remote_changes, manag
 
 @sensitive_variables("keys", "token", "cipher", "args")
 def add_batch(target, policy, group, create, entries, inventory):
-    if not create:
+    remote = bool(policy.remote_group_id)
+    if not create or not remote:
         entries = entries[:SCRIPT_BATCH_SIZE]
-    secrets = RemotePsk.objects.in_bulk([credential.pk for credential, _ in entries])
+    local_users = {}
+    if not remote:
+        for credential, _ in sorted(entries, key=lambda item: item[0].identity_id):
+            identity = lock_eligible_local_user(target, policy, credential.identity_id)
+            if identity:
+                local_users[credential.pk] = identity
+        entries = [(credential, entry) for credential, entry in entries if credential.pk in local_users]
+        if not entries:
+            return False
+    model = RemotePsk if remote else LocalPsk
+    secrets = model.objects.in_bulk([credential.pk for credential, _ in entries])
+    if len(secrets) != len(entries):
+        raise ProvisioningCheckError("A Wi-Fi key changed before provisioning. Review the current preview.")
     cipher = AESGCM(psk.load_key())
     keys = []
     limits = {}
     for credential, entry in entries:
-        limits[credential.external_id] = list(effective_constraints(policy, credential)[:2])
-        keys.append((entry, remote_psk.decrypt(secrets[credential.pk], cipher=cipher), *limits[credential.external_id]))
+        key = secrets[credential.pk]
+        decrypt = remote_psk.decrypt if remote else psk.decrypt_local
+        limits[credential.pk] = list(effective_constraints(policy, key)[:2])
+        keys.append((entry, decrypt(key, cipher=cipher), *limits[credential.pk]))
     before = {item["name"]: item for item in profile_groups(target, inventory)}
     with fortigate_access(target) as (token, ca_path):
         args = (target.origin, target.vdom, token, ca_path, target.profile, group)
@@ -118,21 +136,28 @@ def add_batch(target, policy, group, create, entries, inventory):
         raise ProvisioningCheckError("FortiGate reported an unexpected change to another group.")
     remote_apply.verify_group(confirmed, target.profile, {
         "group": group, "vlan": policy.vlan, "existing": before.get(group),
-        "entries": {credential.external_id: entry for credential, entry in entries}, "client_limits": limits,
+        "entries": {credential.pk: entry for credential, entry in entries}, "client_limits": limits,
     })
     placements = FortiGateKeyPlacement.objects.bulk_create([
         FortiGateKeyPlacement(
-            **ownership.scope(target), remote_key_id=credential.pk, policy=policy,
-            group=group, entry=entry, vlan=policy.vlan, deployed_revision=credential.revision,
+            **ownership.scope(target), **{"remote_key_id" if remote else "local_key_id": credential.pk}, policy=policy,
+            group=group, entry=entry, vlan=policy.vlan, deployed_revision=secrets[credential.pk].revision,
         ) for credential, entry in entries
     ])
     replacement_email.confirm(placements)
-    delivery.queue_first_deployments(policy, placements)
+    if remote:
+        delivery.queue_first_deployments(policy, placements)
+    else:
+        for placement in placements:
+            identity = local_users[placement.local_key_id]
+            if identity.first_key_email_recipient:
+                delivery.queue_local_provisioning_email(placement, identity, None)
     if create and group not in policy.approved_groups:
         # The opt-in policy authorized creation. Reuse the verified group on later runs.
         policy.approved_groups = [*policy.approved_groups, group]
         policy.save(update_fields=["approved_groups", "updated_at"])
     record_activity(None, "Automatic FortiGate additions", target.name, detail=f"{len(entries)} keys · {group}", administrator_only=True)
+    return True
 
 
 @sensitive_variables("token")
@@ -189,14 +214,14 @@ def edit_key(target, inventory, policy, credential, placement, action):
         record_activity(None, "Automatic FortiGate client-limit update", target.name, detail=placement.entry, administrator_only=True)
 
 
-def lock_local_replacement(target, policy, credential, placement):
-    identity = LocalIdentity.objects.select_for_update().filter(pk=credential.identity_id, enabled=True).first()
+def lock_eligible_local_user(target, policy, identity_id):
+    identity = LocalIdentity.objects.select_for_update().filter(pk=identity_id, enabled=True).first()
     if identity is None:
         return None
     matches = list(policies_for(target).filter(local_group__identities=identity).order_by("priority", "pk")[:2])
     if not matches or matches[0] != policy or len(matches) == 2 and matches[1].priority == policy.priority:
         return None
-    return LocalPsk.objects.filter(pk=credential.pk, revision__gt=placement.deployed_revision).first()
+    return identity
 
 
 def apply_next(target, schedule, policies, ready_groups, *, remote_changes):
@@ -216,14 +241,15 @@ def apply_next(target, schedule, policies, ready_groups, *, remote_changes):
         target, policies, rows, inventory, remote_changes=remote_changes,
         managed_replacements=schedule.auto_replace, ready_groups=ready_groups,
     )
-    if groups:
-        (policy_id, group, create), entries = next(iter(groups.items()))
+    for (policy_id, group, create), entries in groups.items():
         policy = next(policy for policy in policies if policy.pk == policy_id)
-        add_batch(target, policy, group, create, entries, inventory)
-        return True
+        if add_batch(target, policy, group, create, entries, inventory):
+            return True
     for policy, credential, placement, action in edits:
         if placement.local_key_id:
-            credential = lock_local_replacement(target, policy, credential, placement)
+            if lock_eligible_local_user(target, policy, credential.identity_id) is None:
+                continue
+            credential = LocalPsk.objects.filter(pk=credential.pk, revision__gt=placement.deployed_revision).first()
         if credential:
             edit_key(target, inventory, policy, credential, placement, action)
             return True
@@ -245,7 +271,8 @@ def execute(claimed):
         return
     current = (schedule.origin, schedule.vdom, schedule.profile) == (target.origin, target.vdom, target.profile)
     remote_changes = schedule.auto_apply and all(not p.remote_group_id or p.remote_group_id in ready_groups for p in policies)
-    changed = current and (remote_changes or schedule.auto_replace) and apply_next(
+    local_provisioning = any(p.local_group_id and p.auto_provision_local for p in policies)
+    changed = current and (remote_changes or schedule.auto_replace or local_provisioning) and apply_next(
         target, schedule, policies, ready_groups, remote_changes=remote_changes,
     )
     now = timezone.now()

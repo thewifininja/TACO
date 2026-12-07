@@ -18,6 +18,7 @@
   <p class="muted">Saves and bulk regenerations update eligible local and remote keys that TACO already manages on this profile.</p>
   <div><label class="check">{{ form.auto_apply }} {{ form.auto_apply.label }}</label>{{ form.auto_apply.errors }}</div>
   <p class="muted">Automation uses current directory mappings and profile policies. Held removals and unconfirmed ownership require review.</p>
+  {% if local_provisioning %}<p class="muted">One or more deployment policies on this profile automatically deploy new local keys.</p>{% endif %}
   {% if schedule.auto_issue or schedule.auto_interrupted %}
   <p class="notice">Automation paused. {{ schedule.auto_issue|default:"The last attempt was interrupted. Check live inventory before resuming." }}</p>
   <div><label class="check">{{ form.resume_auto_apply }} {{ form.resume_auto_apply.label }}</label></div>

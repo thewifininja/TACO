@@ -162,6 +162,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Added a review action to proposed local key additions that create a group. | The Profile changes row now opens the existing signed confirmation, where the administrator reviews the live group and VLAN before applying. |
 | 2026-12-06 | Added opt-in email to the local key provisioning confirmation. | The signed add review binds the recipient. The approved email queues after confirmed FortiGate read-back and uses the same verified delivery worker as a manual send. |
 | 2026-12-06 | Added first-key email opt-in to the local user form. | Administrators can request email when creating a user or editing an undeployed user. The saved recipient is consumed on confirmed deployment, and changing the address requires a fresh opt-in. |
+| 2026-12-06 | Added policy-scoped automatic provisioning for new local keys. | Verified that saving a new user creates an allowed FortiGate group, later additions reuse it, and an opted-in email queues after confirmed deployment. The worker leaves policies without the opt-in in manual approval. |
 
 ## Workstation development
 

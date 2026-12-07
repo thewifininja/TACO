@@ -92,7 +92,7 @@ class PlacementForm(forms.Form):
 POLICY_SETTINGS = (
     "vlan", "group_limit", "group_headroom", "max_profile_groups", "max_profile_keys",
     "approved_groups", "allow_create", "prefix", "client_limit_mode", "max_key_clients",
-    "deliver_new_remote_keys",
+    "auto_provision_local", "deliver_new_remote_keys",
 )
 
 
@@ -109,6 +109,7 @@ class DeploymentPolicyForm(PlacementForm):
         help_text="Lower numbers win when policies overlap. Ties block deployment.",
     )
     deliver_new_remote_keys = forms.BooleanField(label="Email newly deployed remote users their Wi-Fi key link", required=False)
+    auto_provision_local = forms.BooleanField(label="Automatically deploy new local Wi-Fi keys", required=False)
 
     client_limit_mode = forms.ChoiceField(
         label="Concurrent clients per key", choices=KeyClientLimit.choices,
@@ -176,6 +177,8 @@ class DeploymentPolicyForm(PlacementForm):
             self.add_error("approved_groups", "Choose groups on the policy VLAN.")
         if data.get("deliver_new_remote_keys") and data["user_group"].startswith("local:"):
             self.add_error("deliver_new_remote_keys", "Automatic onboarding applies to remote user groups.")
+        if data.get("auto_provision_local") and not data["user_group"].startswith("local:"):
+            self.add_error("auto_provision_local", "This option applies to local user groups.")
         return data
 
 

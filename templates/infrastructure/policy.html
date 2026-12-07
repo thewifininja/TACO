@@ -33,6 +33,12 @@
     </div>
   </fieldset>
 
+  <fieldset class="policy-fields">
+    <legend>Provisioning</legend>
+    <div><label class="check">{{ form.auto_provision_local }} {{ form.auto_provision_local.label }}</label>{{ form.auto_provision_local.errors }}</div>
+    <p class="muted">TACO adds keys for eligible local users within this policy’s VLAN, group, and capacity settings.</p>
+  </fieldset>
+
   <details class="policy-advanced" {% if form.show_advanced %}open{% endif %}>
     <summary>Advanced placement</summary>
     <div class="stack policy-advanced-content">

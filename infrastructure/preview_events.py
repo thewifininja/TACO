@@ -1,4 +1,4 @@
-from django.db.models import F, Value
+from django.db.models import Exists, F, OuterRef, Q, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -10,6 +10,14 @@ def active_policies():
     return DeploymentPolicy.objects.filter(
         origin=F("target__origin"), vdom=F("target__vdom"), profile=F("target__profile"),
     ).exclude(profile="")
+
+
+def automatic_schedules(schedules):
+    local_provisioning = DeploymentPolicy.objects.filter(
+        target_id=OuterRef("target_id"), origin=OuterRef("origin"), vdom=OuterRef("vdom"),
+        profile=OuterRef("profile"), auto_provision_local=True, local_group_id__isnull=False,
+    )
+    return schedules.filter(Q(auto_apply=True) | Q(auto_replace=True) | Exists(local_provisioning))
 
 
 def queue_scope(profile_scope, now):

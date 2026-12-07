@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import SmtpSettings
@@ -205,6 +206,76 @@ class AutomaticReconciliationTests(TestCase):
         placement.refresh_from_db()
         self.assertEqual(placement.deployed_revision, 2)
         self.assertEqual(self.target.fortigatepreviewschedule_set.get().runs.first().result["counts"], {"No change": 1})
+
+    def test_opted_in_local_policy_creates_and_reuses_group_then_queues_requested_email(self):
+        group = LocalGroup.objects.create(name="Local guests")
+        policy = DeploymentPolicy.objects.create(
+            **scope(self.target), name="Local guests", local_group=group, vlan=210, allow_create=True,
+            auto_provision_local=True, prefix="Guests", group_limit=50, max_profile_groups=10, max_profile_keys=500,
+        )
+        manual_group = LocalGroup.objects.create(name="Manual guests")
+        DeploymentPolicy.objects.create(
+            **scope(self.target), name="Manual guests", local_group=manual_group, vlan=211, allow_create=True,
+            prefix="Manual", group_limit=50, max_profile_groups=10, max_profile_keys=500,
+        )
+        PskDeliverySettings.objects.create(pk=1, enabled=True)
+        SmtpSettings.objects.create(pk=1, host="smtp.example.test", sender="wifi@example.test")
+        admin = get_user_model().objects.create_superuser("guest-admin")
+        self.client.force_login(admin)
+        inventory = {"profiles": [{"name": "Campus", "groups": []}]}
+
+        def add_user(username, user_group, *, email=False):
+            response = self.client.post(reverse("local_user_new"), {
+                "username": username, "display_name": username, "email": f"{username}@example.test", "enabled": "on",
+                "groups": [user_group.pk], "psk_mode": "manual", "manual-key": "fixture-guest-key",
+                "email_first_key": "on" if email else "",
+            })
+            self.assertEqual(response.status_code, 302)
+            return LocalIdentity.objects.get(username=username)
+
+        def append_keys(group_inventory, keys):
+            for entry, _, mode, maximum in keys:
+                group_inventory["key_names"].append(entry)
+                group_inventory["key_client_limits"][entry] = {"mode": mode, "maximum": maximum}
+                group_inventory["key_count"] += 1
+
+        def create(origin, vdom, token, ca_path, profile, name, vlan, keys, **options):
+            destination = {"name": name, "vlan": vlan, "key_count": 0, "key_names": [], "key_client_limits": {}}
+            inventory["profiles"][0]["groups"].append(destination)
+            append_keys(destination, keys)
+
+        def add(origin, vdom, token, ca_path, profile, name, keys, **options):
+            destination, = inventory["profiles"][0]["groups"]
+            self.assertEqual(name, destination["name"])
+            append_keys(destination, keys)
+
+        manual = add_user("manual", manual_group)
+        first = add_user("first", group, email=True)
+        with (
+            patch.object(preview_schedule, "read_inventory", side_effect=lambda *args, **kwargs: deepcopy(inventory)),
+            patch.object(automatic, "profile_request", side_effect=lambda *args, **kwargs: deepcopy(inventory)),
+            patch.object(automatic, "fortigate_access", return_value=nullcontext(("fixture", None))),
+            patch.object(fortigate, "create_group_with_keys", side_effect=create) as create_group,
+            patch.object(fortigate, "add_keys_to_group", side_effect=add) as add_keys,
+        ):
+            self.assertFalse(PskDelivery.objects.exists())
+            self.assertTrue(preview_schedule.process_one())
+            self.assertTrue(automatic.process_one())
+            self.assertTrue(automatic.process_one())
+            self.assertTrue(preview_schedule.process_one())
+            second = add_user("second", group)
+            self.assertTrue(preview_schedule.process_one())
+            self.assertTrue(automatic.process_one())
+        create_group.assert_called_once()
+        add_keys.assert_called_once()
+        policy.refresh_from_db()
+        self.assertEqual(policy.approved_groups, ["Guests-001"])
+        self.assertCountEqual(FortiGateKeyPlacement.objects.values_list("local_key__identity_id", flat=True), [first.pk, second.pk])
+        self.assertFalse(FortiGateKeyPlacement.objects.filter(local_key__identity=manual).exists())
+        self.assertFalse(SyncRun.objects.exists())
+        self.assertEqual(PskDelivery.objects.get().recipient, first.email)
+        first.refresh_from_db()
+        self.assertEqual(first.first_key_email_recipient, "")
 
     def test_removals_apply_below_threshold_and_hold_above_it(self):
         self.sync()

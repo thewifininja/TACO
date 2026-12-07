@@ -48,6 +48,7 @@ class DeploymentPolicy(models.Model):
     max_profile_keys = models.PositiveIntegerField()
     approved_groups = models.JSONField(default=list)
     allow_create = models.BooleanField(default=False)
+    auto_provision_local = models.BooleanField(default=False)
     deliver_new_remote_keys = models.BooleanField(default=False)
     prefix = models.CharField(max_length=27, blank=True)
     client_limit_mode = models.CharField(max_length=9, choices=KeyClientLimit.choices, default=KeyClientLimit.DEFAULT)
