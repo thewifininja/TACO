@@ -93,6 +93,7 @@ def fortigate_status():
     }
     runs = FortiGatePreviewRun.objects.filter(schedule__in=schedules.values()).defer("result").annotate(
         counts=KeyTransform("counts", "result"), held_removals=KeyTransform("held_removals", "result"),
+        first_change=KeyTransform("0", KeyTransform("changes", "result")),
     )
     latest = latest_by(runs, "schedule_id", F("started_at").desc(), F("pk").desc())
     successful = latest_by(
@@ -131,7 +132,12 @@ def fortigate_status():
                 covered_actions.add("Remove")
             detail.extend(f"{action} {count}" for action, count in counts.items() if count and action not in covered_actions)
             if detail:
-                review.append(ReviewItem(title, subject, " · ".join(detail), saved_url, "Review saved preview"))
+                if not run.held_removals and sum(count for action, count in counts.items() if action != "No change") == 1:
+                    change = run.first_change or {}
+                    detail.extend(change[field] for field in ("user", "policy") if change.get(field))
+                review.append(ReviewItem(
+                    title, subject, " · ".join(detail), reverse("fortigate_sync_preview", args=[target.pk]), "Review live preview",
+                ))
     return profiles, review
 
 

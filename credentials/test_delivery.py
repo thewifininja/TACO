@@ -138,7 +138,13 @@ class KeyDeliveryTests(TestCase):
         )
         self.client.force_login(self.admin)
         url = reverse("send_local_psk", args=[key.pk])
-        self.assertEqual(self.client.get(url).context["choices"], [])
+        blocked = self.client.get(url)
+        self.assertEqual(blocked.context["choices"], [])
+        self.assertContains(blocked, "This user has a valid email address")
+        self.assertContains(blocked, reverse("fortigate_sync_preview", args=[self.target.pk]))
+        LocalIdentity.objects.filter(pk=identity.pk).update(email="")
+        self.assertContains(self.client.get(url), "Add a valid email address")
+        LocalIdentity.objects.filter(pk=identity.pk).update(email=identity.email)
         FortiGateKeyPlacement.objects.create(
             **scope(self.target), local_key=key, policy=policy, group="Guest", entry="dummy-local",
             vlan=217, deployed_revision=key.revision,

@@ -200,6 +200,7 @@ class FortiGatePreviewSchedule(models.Model):
     next_run_at = models.DateTimeField(null=True, db_index=True)
     change_pending_at = models.DateTimeField(null=True, db_index=True)
     auto_apply = models.BooleanField(default=False)
+    auto_replace = models.BooleanField(default=False)
     auto_pending_at = models.DateTimeField(null=True, db_index=True)
     auto_claim = models.UUIDField(null=True, editable=False)
     auto_started_at = models.DateTimeField(null=True, editable=False)

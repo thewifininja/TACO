@@ -239,4 +239,5 @@ class RemovalThresholdForm(forms.Form):
 class PreviewScheduleForm(IntervalForm):
     profile_scope = forms.CharField(widget=forms.HiddenInput)
     auto_apply = forms.BooleanField(label="Apply eligible remote key changes automatically", required=False)
+    auto_replace = forms.BooleanField(label="Deploy replacements for managed Wi-Fi keys automatically", required=False)
     resume_auto_apply = forms.BooleanField(label="Resume automation after verifying live inventory", required=False)

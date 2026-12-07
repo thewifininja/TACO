@@ -4,15 +4,16 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.db import OperationalError, transaction
-from django.db.models import F
+from django.db.models import F, Q, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from accounts.activity import record_activity
 from credentials import delivery, psk, remote_psk, replacement_email
-from credentials.models import RemotePsk
+from credentials.models import LocalPsk, RemotePsk
 from directory.membership import application_is_current
-from directory.models import DirectoryConnection, RemoteUserGroup, SyncRun
+from directory.models import DirectoryConnection, LocalIdentity, RemoteUserGroup, SyncRun
 
 from . import fortigate, ownership, remote_apply, remote_removal, removal_guard
 from .eligibility import evaluate_policies
@@ -29,7 +30,7 @@ SCRIPT_BATCH_SIZE = 200
 @transaction.atomic
 def claim():
     schedule = FortiGatePreviewSchedule.objects.select_for_update(skip_locked=True, of=("self",)).filter(
-        auto_apply=True, auto_pending_at__lte=timezone.now(), auto_claim__isnull=True, auto_issue="",
+        Q(auto_apply=True) | Q(auto_replace=True), auto_pending_at__lte=timezone.now(), auto_claim__isnull=True, auto_issue="",
         origin=F("target__origin"), vdom=F("target__vdom"), profile=F("target__profile"),
     ).order_by("auto_pending_at", "pk").first()
     if schedule is not None:
@@ -40,47 +41,52 @@ def claim():
     return schedule
 
 
-def remote_inputs_ready(policies):
+def ready_remote_groups(policies):
     groups = {policy.remote_group_id: policy.remote_group for policy in policies if policy.remote_group_id}
     connection_ids = {group.connection_id for group in groups.values()}
     connections = DirectoryConnection.objects.filter(pk__in=connection_ids).order_by("pk").select_for_update().defer("encrypted_key")
     latest = {connection.pk: remote_psk.latest_run(connection) if connection.enabled else None for connection in connections}
     locked_groups = RemoteUserGroup.objects.filter(pk__in=groups).order_by("pk").select_for_update()
+    ready = set()
     for group in locked_groups:
         snapshot = latest[group.connection_id]
         application = group.applications.select_related("snapshot").order_by("-pk").first()
-        if not snapshot or snapshot.status != SyncRun.Status.SUCCEEDED or not application_is_current(
+        if snapshot and snapshot.status == SyncRun.Status.SUCCEEDED and application_is_current(
             application, getattr(group, "rule", None), snapshot,
         ):
-            return False
-    return True
+            ready.add(group.pk)
+    return ready
 
 
-def writable_changes(target, policies, rows, inventory):
+def writable_changes(target, policies, rows, inventory, *, remote_changes, managed_replacements, ready_groups):
     placements = {
-        placement.remote_key_id: placement
-        for placement in FortiGateKeyPlacement.objects.filter(**ownership.scope(target), remote_key__isnull=False)
+        (bool(placement.remote_key_id), placement.remote_key_id or placement.local_key_id): placement
+        for placement in FortiGateKeyPlacement.objects.filter(**ownership.scope(target))
     }
+    live_groups = {group["name"]: group for group in profile_groups(target, inventory)}
     groups = defaultdict(list)
     edits = []
     for policy, changes, credentials in preview_profile(target, policies, rows, inventory):
-        if not policy.remote_group_id:
+        remote = bool(policy.remote_group_id)
+        if (remote and policy.remote_group_id not in ready_groups) or (not remote and not managed_replacements):
             continue
         for change in changes:
-            credential = credentials.get(change.person.external_id)
+            credential = credentials.get(change.person.external_id if remote else change.person.local_id)
             if credential is None:
                 continue
-            placement = placements.get(credential.pk)
-            if change.action == "Add" and placement is None:
+            placement = placements.get((remote, credential.pk))
+            if remote and remote_changes and change.action == "Add" and placement is None:
                 groups[(policy.pk, change.group, change.create_group)].append((credential, change.entry))
             elif (
                 change.action in {"No change", "Update"} and placement and placement.policy_id == policy.pk
                 and placement.deployed_revision is not None and placement.vlan == policy.vlan
                 and (placement.group, placement.entry) == (change.group, change.entry)
             ):
-                if placement.deployed_revision != credential.revision:
-                    edits.append((policy, credential, placement, "replace"))
-                elif change.action == "Update":
+                if placement.deployed_revision < credential.revision and (managed_replacements or remote_changes):
+                    revision = live_groups[change.group].get("key_revisions", {}).get(change.entry)
+                    if revision is None or revision == placement.deployed_revision:
+                        edits.append((policy, credential, placement, "replace"))
+                elif remote and remote_changes and change.action == "Update":
                     edits.append((policy, credential, placement, "update"))
     return groups, edits
 
@@ -158,7 +164,10 @@ def edit_key(target, inventory, policy, credential, placement, action):
         options = {"skip_certificate_validation": target.skip_certificate_validation}
         if action == "replace":
             proposal["revision"] = credential.revision
-            passphrase = remote_psk.decrypt(RemotePsk.objects.get(pk=credential.pk))
+            if placement.remote_key_id:
+                passphrase = remote_psk.decrypt(RemotePsk.objects.get(pk=credential.pk))
+            else:
+                passphrase = psk.decrypt_local(credential)
             fortigate.replace_key_passphrase(*args, passphrase, credential.revision, **options)
         else:
             mode, maximum, _ = effective_constraints(policy, credential)
@@ -180,27 +189,44 @@ def edit_key(target, inventory, policy, credential, placement, action):
         record_activity(None, "Automatic FortiGate client-limit update", target.name, detail=placement.entry, administrator_only=True)
 
 
-def apply_next(target, schedule, policies):
+def lock_local_replacement(target, policy, credential, placement):
+    identity = LocalIdentity.objects.select_for_update().filter(pk=credential.identity_id, enabled=True).first()
+    if identity is None:
+        return None
+    matches = list(policies_for(target).filter(local_group__identities=identity).order_by("priority", "pk")[:2])
+    if not matches or matches[0] != policy or len(matches) == 2 and matches[1].priority == policy.priority:
+        return None
+    return LocalPsk.objects.filter(pk=credential.pk, revision__gt=placement.deployed_revision).first()
+
+
+def apply_next(target, schedule, policies, ready_groups, *, remote_changes):
     inventory = profile_request(target, include_key_names=True)
     rows = evaluate_policies(policies)
-    removals = removal_guard.review(target, policies, rows, inventory, None)
-    if removals.held:
-        schedule.auto_held_placements = [entry["placement"] for entry in removals.entries]
-    else:
-        still_pending = {entry["placement"] for entry in removals.entries}
-        schedule.auto_held_placements = [pk for pk in schedule.auto_held_placements if pk in still_pending]
-    if removals.entries and not schedule.auto_held_placements:
-        remove_batch(target, removals.entries, inventory)
-        return True
-    groups, edits = writable_changes(target, policies, rows, inventory)
+    if remote_changes:
+        removals = removal_guard.review(target, policies, rows, inventory, None)
+        if removals.held:
+            schedule.auto_held_placements = [entry["placement"] for entry in removals.entries]
+        else:
+            still_pending = {entry["placement"] for entry in removals.entries}
+            schedule.auto_held_placements = [pk for pk in schedule.auto_held_placements if pk in still_pending]
+        if removals.entries and not schedule.auto_held_placements:
+            remove_batch(target, removals.entries, inventory)
+            return True
+    groups, edits = writable_changes(
+        target, policies, rows, inventory, remote_changes=remote_changes,
+        managed_replacements=schedule.auto_replace, ready_groups=ready_groups,
+    )
     if groups:
         (policy_id, group, create), entries = next(iter(groups.items()))
         policy = next(policy for policy in policies if policy.pk == policy_id)
         add_batch(target, policy, group, create, entries, inventory)
         return True
-    if edits:
-        edit_key(target, inventory, *edits[0])
-        return True
+    for policy, credential, placement, action in edits:
+        if placement.local_key_id:
+            credential = lock_local_replacement(target, policy, credential, placement)
+        if credential:
+            edit_key(target, inventory, policy, credential, placement, action)
+            return True
     return False
 
 
@@ -210,23 +236,26 @@ def execute(claimed):
     if target is None:
         return
     policies = list(policies_for(target))
-    ready = remote_inputs_ready(policies)
-    schedule = FortiGatePreviewSchedule.objects.select_for_update().filter(pk=claimed.pk, auto_claim=claimed.auto_claim).first()
+    ready_groups = ready_remote_groups(policies)
+    # The target lock serializes writers. Take the schedule row only after key owner locks,
+    # since a concurrent key save holds the owner while queuing a preview on this schedule.
+    schedules = FortiGatePreviewSchedule.objects.filter(pk=claimed.pk, auto_claim=claimed.auto_claim)
+    schedule = schedules.first()
     if schedule is None:
         return
     current = (schedule.origin, schedule.vdom, schedule.profile) == (target.origin, target.vdom, target.profile)
-    changed = schedule.auto_apply and current and ready and apply_next(target, schedule, policies)
-    schedule.auto_claim = None
-    schedule.auto_started_at = None
-    schedule.auto_pending_at = timezone.now() if changed else None
-    if changed:
-        schedule.auto_dirty = True
-    elif schedule.auto_dirty and current:
-        schedule.change_pending_at = schedule.change_pending_at or timezone.now()
-        schedule.auto_dirty = False
-    schedule.save(update_fields=[
-        "auto_claim", "auto_started_at", "auto_pending_at", "auto_held_placements", "auto_dirty", "change_pending_at",
-    ])
+    remote_changes = schedule.auto_apply and all(not p.remote_group_id or p.remote_group_id in ready_groups for p in policies)
+    changed = current and (remote_changes or schedule.auto_replace) and apply_next(
+        target, schedule, policies, ready_groups, remote_changes=remote_changes,
+    )
+    now = timezone.now()
+    updates = {
+        "auto_claim": None, "auto_started_at": None, "auto_pending_at": now if changed else None,
+        "auto_held_placements": schedule.auto_held_placements, "auto_dirty": changed or (schedule.auto_dirty and not current),
+    }
+    if not changed and schedule.auto_dirty and current:
+        updates["change_pending_at"] = Coalesce("change_pending_at", Value(now))
+    schedules.update(**updates)
 
 
 def process_one():

@@ -387,6 +387,7 @@ class SyncPreviewTests(TestCase):
     def test_adopt_existing_key_and_approve_only_its_limit_change(self):
         from unittest.mock import patch
 
+        from . import preview_schedule
         from .models import FortiGateKeyPlacement
 
         staff = LocalGroup.objects.create(name="Lab")
@@ -417,16 +418,23 @@ class SyncPreviewTests(TestCase):
             signed = proposal.context["policy_preview"][0].management_approval
             self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), self.url)
             self.assertEqual(FortiGateKeyPlacement.objects.get().local_key, key)
+            FortiGateKeyPlacement.objects.filter(local_key=key).update(deployed_revision=key.revision)
             update.assert_not_called()
             key.client_limit_mode = "specified"
             key.max_key_clients = 2
             key.save(update_fields=["client_limit_mode", "max_key_clients"])
+            with patch.object(preview_schedule, "read_inventory", return_value=before):
+                self.assertTrue(preview_schedule.process_one())
+            self.assertContains(self.client.get(reverse("dashboard")), "FortiGate changes to review")
             proposal = self.client.post(self.url, {"policy": policy.pk})
             self.assertContains(proposal, "Apply client limit")
             signed = proposal.context["policy_preview"][0].management_approval
             discover.side_effect = [before, after, after, after]
             self.assertRedirects(self.client.post(self.url, {"management_approval": signed}), self.url)
             self.assertEqual(update.call_args.args[-4:], ("Lab", entry, "specified", 2))
+            with patch.object(preview_schedule, "read_inventory", return_value=after):
+                self.assertTrue(preview_schedule.process_one())
+            self.assertNotContains(self.client.get(reverse("dashboard")), "FortiGate changes to review")
             self.assertContains(self.client.post(self.url, {"management_approval": signed}), "proposal changed")
             update.assert_called_once()
 

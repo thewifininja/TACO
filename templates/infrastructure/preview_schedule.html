@@ -14,6 +14,8 @@
   {{ form.profile_scope }}{{ form.profile_scope.errors }}{{ form.non_field_errors }}
   <p>Input changes can trigger a preview even when periodic drift checks are off.</p>
   <div>{{ form.interval_minutes.label_tag }}{{ form.interval_minutes }}{{ form.interval_minutes.errors }}</div>
+  <div><label class="check">{{ form.auto_replace }} {{ form.auto_replace.label }}</label>{{ form.auto_replace.errors }}</div>
+  <p class="muted">Saves and bulk regenerations update eligible local and remote keys that TACO already manages on this profile.</p>
   <div><label class="check">{{ form.auto_apply }} {{ form.auto_apply.label }}</label>{{ form.auto_apply.errors }}</div>
   <p class="muted">Automation uses current directory mappings and profile policies. Held removals and unconfirmed ownership require review.</p>
   {% if schedule.auto_issue or schedule.auto_interrupted %}

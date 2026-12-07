@@ -3,6 +3,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from .models import DeploymentPolicy, FortiGatePreviewSchedule
+from .ownership import scope
 
 
 def active_policies():
@@ -11,19 +12,26 @@ def active_policies():
     ).exclude(profile="")
 
 
+def queue_scope(profile_scope, now):
+    schedule, _ = FortiGatePreviewSchedule.objects.get_or_create(
+        **profile_scope, defaults={"change_pending_at": now},
+    )
+    FortiGatePreviewSchedule.objects.filter(pk=schedule.pk).update(
+        change_pending_at=Coalesce("change_pending_at", Value(now)),
+    )
+
+
+def queue_target(target):
+    queue_scope(scope(target), timezone.now())
+
+
 def queue_profiles(policies):
     scopes = policies.order_by("target_id", "origin", "vdom", "profile").values_list(
         "target_id", "origin", "vdom", "profile",
     ).distinct()
     now = timezone.now()
     for target_id, origin, vdom, profile in scopes:
-        schedule, _ = FortiGatePreviewSchedule.objects.get_or_create(
-            target_id=target_id, origin=origin, vdom=vdom, profile=profile,
-            defaults={"change_pending_at": now},
-        )
-        FortiGatePreviewSchedule.objects.filter(pk=schedule.pk).update(
-            change_pending_at=Coalesce("change_pending_at", Value(now)),
-        )
+        queue_scope({"target_id": target_id, "origin": origin, "vdom": vdom, "profile": profile}, now)
 
 
 def queue_local_user(identity_id):

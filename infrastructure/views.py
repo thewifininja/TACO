@@ -30,7 +30,7 @@ from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, 
 from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, PreviewScheduleForm, RemovalThresholdForm, policy_values
 from .models import DeploymentPolicy, FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGatePreviewRun, FortiGatePreviewSchedule, FortiGateProfileCreation, FortiGateRemovalThreshold
 from .placement import plan_placement
-from .preview_events import active_policies, queue_profiles
+from .preview_events import active_policies, queue_profiles, queue_target
 from .policy_preview import policy_credentials, preview_policy, preview_profile
 from .provisioning import ProvisioningCheckError, plan_key_addition
 from .sync_plan import build_sync_preview
@@ -334,6 +334,7 @@ def apply_group_addition(target_id, signed_plan, user):
         policy=row.winner, deployed_revision=credential.revision,
     )
     replacement_email.confirm([placement])
+    queue_target(target)
     return addition
 
 
@@ -390,6 +391,7 @@ def apply_remote_group(target_id, signed_plan, operator):
             ))
     replacement_email.confirm(placements)
     delivery.queue_first_deployments(policy, placements)
+    queue_target(target)
     return policy, approved["group"], len(keys)
 
 
@@ -448,6 +450,7 @@ def preview_schedule(request, pk):
         "profile_scope": signing.dumps(profile_scope, salt="fortigate-preview-schedule"),
         "interval_minutes": schedule.interval_minutes if schedule else None,
         "auto_apply": bool(schedule and schedule.auto_apply),
+        "auto_replace": bool(schedule and schedule.auto_replace),
     })
     if posted and form.is_valid():
         try:
@@ -459,21 +462,27 @@ def preview_schedule(request, pk):
         else:
             interval = form.cleaned_data["interval_minutes"]
             automatic = form.cleaned_data["auto_apply"]
-            if schedule is None and (interval is not None or automatic):
+            replace_only = form.cleaned_data["auto_replace"]
+            enabled = automatic or replace_only
+            if schedule is None and (interval is not None or enabled):
                 schedule = FortiGatePreviewSchedule(**ownership.scope(target))
             if schedule is not None and interval != schedule.interval_minutes:
                 schedule.interval_minutes = interval
                 schedule.next_run_at = timezone.now() + timedelta(minutes=interval) if interval else None
                 schedule.save()
                 record_activity(request.user, "Drift check schedule changed", target.name, detail=target.profile, administrator_only=True)
-            if schedule is not None and (automatic != schedule.auto_apply or (automatic and form.cleaned_data["resume_auto_apply"])):
+            if schedule is not None and (
+                automatic != schedule.auto_apply or replace_only != schedule.auto_replace
+                or (enabled and form.cleaned_data["resume_auto_apply"])
+            ):
                 schedule.auto_apply = automatic
-                if automatic and form.cleaned_data["resume_auto_apply"]:
+                schedule.auto_replace = replace_only
+                if enabled and form.cleaned_data["resume_auto_apply"]:
                     schedule.auto_issue = ""
                     schedule.auto_claim = None
                     schedule.auto_started_at = None
                 schedule.auto_pending_at = None
-                if automatic:
+                if enabled:
                     schedule.change_pending_at = timezone.now()
                 schedule.save()
                 record_activity(request.user, "FortiGate automation settings changed", target.name, detail=target.profile, administrator_only=True)
@@ -538,6 +547,7 @@ def apply_large_removal(target_id, approval, operator):
     remote_removal.verify_removals(target, before, profile_request(target, include_key_names=True), review.entries)
     record_removals(target, review.entries, operator)
     removal_alerts.observe(target, "", 0, timezone.now())
+    queue_target(target)
     return len(review.entries)
 
 
@@ -586,6 +596,7 @@ def manage_existing_key(target_id, signed_plan, operator):
             )
         remote_removal.verify_removals(target, inventory, profile_request(target, include_key_names=True), [approved])
         record_removals(target, [approved], operator)
+        queue_target(target)
         return policy, "remove"
     credential = credentials[proposal.person.external_id if approved["remote"] else proposal.person.local_id]
     placement = ownership.record(
@@ -620,6 +631,7 @@ def manage_existing_key(target_id, signed_plan, operator):
         replacement_email.confirm([placement])
     elif approved["kind"] == "adopt":
         record_activity(operator, "FortiGate key ownership confirmed", target.name, detail=placement.entry, administrator_only=True)
+    queue_target(target)
     return policy, approved["kind"]
 
 

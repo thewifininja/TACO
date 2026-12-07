@@ -5,7 +5,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.db import transaction
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -17,10 +17,11 @@ from accounts.activity import record_activity
 from accounts.models import SmtpSettings
 from accounts.operators import require_administrator
 from infrastructure.models import FortiGateKeyPlacement
+from infrastructure.preview_events import active_policies
 
-from . import delivery
+from . import delivery, remote_psk
 from .delivery_templates import DEMO_KEY, DEMO_NAME, render_message, validate_templates
-from .models import PskDelivery, PskDeliverySettings, PskReplacementEmail
+from .models import LocalPsk, PskDelivery, PskDeliverySettings, PskReplacementEmail, RemotePsk
 
 
 APPROVAL_SALT = "taco.wifi-delivery.manual.v1"
@@ -106,6 +107,17 @@ def test_email(request):
 @require_http_methods(["GET", "HEAD", "POST"])
 def manual(request, pk, *, remote):
     require_administrator(request)
+    if remote:
+        credential = get_object_or_404(RemotePsk.objects.select_related("connection").defer("ciphertext"), pk=pk)
+        recipient = remote_psk.active_identity(credential.connection, credential.external_id)
+        policies = active_policies().filter(
+            remote_group__connection_id=credential.connection_id,
+            remote_group__members__identity__external_id=credential.external_id,
+        )
+    else:
+        credential = get_object_or_404(LocalPsk.objects.select_related("identity").defer("ciphertext"), pk=pk)
+        recipient = credential.identity
+        policies = active_policies().filter(local_group__identities=recipient)
     placements = FortiGateKeyPlacement.objects.filter(
         **{"remote_key_id" if remote else "local_key_id": pk},
     ).select_related("target", "policy").order_by("target__name", "pk")
@@ -143,7 +155,20 @@ def manual(request, pk, *, remote):
                 "approval": signing.dumps([str(uuid4()), contents], salt=APPROVAL_SALT),
             })
     preview = render_message(config, choices[0]["name"], DEMO_KEY) if choices else None
+    blocker = ""
+    targets = []
+    if config and config.enabled and not choices:
+        if recipient is None:
+            blocker = "The user needs an active account in the latest successful directory sync."
+        elif not remote and not recipient.enabled:
+            blocker = "Enable this local user before sending their key."
+        elif not delivery.valid_recipient(recipient.email):
+            blocker = "Add a valid email address for this user before sending their key."
+        else:
+            blocker = "This user has a valid email address. FortiGate must confirm their current Wi-Fi key before TACO can send it."
+            targets = list(policies.order_by("target__name", "target_id").values_list("target_id", "target__name").distinct())
     return render(request, "credentials/delivery_manual.html", {
         "choices": choices, "preview": preview, "error": error, "enabled": bool(config and config.enabled),
+        "recipient": recipient, "blocker": blocker, "targets": targets,
         "back_url": reverse("remote_users" if remote else "local_users"),
     })

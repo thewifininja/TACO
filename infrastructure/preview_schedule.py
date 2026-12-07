@@ -102,7 +102,7 @@ def finish(run, *, result=None, error=""):
             removal_alerts.observe(schedule.target, digest, result["held_removals"], run.started_at, preview=run)
         if not error:
             FortiGatePreviewSchedule.objects.filter(
-                pk=schedule.pk, auto_apply=True, auto_claim__isnull=True, auto_issue="",
+                Q(auto_apply=True) | Q(auto_replace=True), pk=schedule.pk, auto_claim__isnull=True, auto_issue="",
             ).update(auto_pending_at=timezone.now())
         # Keep the last successful preview even when newer runs all fail.
         last_success = schedule.runs.filter(status=FortiGatePreviewRun.Status.SUCCEEDED).values_list("pk", flat=True).first()

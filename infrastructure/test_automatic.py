@@ -9,9 +9,9 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import SmtpSettings
-from credentials import delivery, regeneration
-from credentials.models import PskDelivery, PskDeliverySettings, PskRegeneration, PskReplacementEmail, RemotePsk
-from directory.models import DirectoryConnection, RemoteGroupRule, RemoteUserGroup, SyncRun
+from credentials import delivery, psk, regeneration
+from credentials.models import LocalPsk, PskDelivery, PskDeliverySettings, PskEvent, PskRegeneration, PskReplacementEmail, RemotePsk
+from directory.models import DirectoryConnection, LocalGroup, LocalIdentity, RemoteGroupRule, RemoteUserGroup, SyncRun
 from directory.providers import DirectorySnapshot, MockWorkspace
 from directory.sync import process_one, queue_sync
 
@@ -143,12 +143,14 @@ class AutomaticReconciliationTests(TestCase):
         }]}]}
         confirmed = deepcopy(inventory)
         confirmed["profiles"][0]["groups"][0]["key_revisions"] = {placement.entry: 2}
-        self.target.fortigatepreviewschedule_set.update(auto_apply=True, auto_pending_at=timezone.now())
+        self.target.fortigatepreviewschedule_set.update(auto_replace=True)
         with (
+            patch("infrastructure.preview_schedule.read_inventory", return_value=inventory),
             patch("infrastructure.automatic.profile_request", side_effect=[inventory, confirmed, confirmed]),
             patch("infrastructure.automatic.fortigate_access", return_value=nullcontext(("fixture", None))),
             patch("infrastructure.automatic.fortigate.replace_key_passphrase") as replace,
         ):
+            self.assertTrue(preview_schedule.process_one())
             self.assertTrue(automatic.process_one())
             self.assertTrue(automatic.process_one())
             replace.assert_called_once()
@@ -161,6 +163,48 @@ class AutomaticReconciliationTests(TestCase):
             self.assertTrue(delivery.process_one())
             self.assertFalse(delivery.process_one())
         self.assertEqual(send.call_args.args[3], ["alex@example.test"])
+
+    def test_single_local_key_save_deploys_to_its_owned_placement_without_a_directory_sync(self):
+        from .provisioning import key_entry_name
+
+        group = LocalGroup.objects.create(name="Local staff")
+        policy = DeploymentPolicy.objects.create(
+            **scope(self.target), name="Local staff", local_group=group, vlan=210,
+            group_limit=50, max_profile_groups=10, max_profile_keys=500,
+        )
+        user = LocalIdentity.objects.create(username="local-staff", display_name="Local staff")
+        user.groups.add(group)
+        admin = get_user_model().objects.create_superuser("replacement-admin")
+        entry = key_entry_name(self.target.pk, user.pk, user.username)
+        psk.save(user.pk, admin, "fixture-original-key", PskEvent.Action.MANUAL, 0)
+        placement = FortiGateKeyPlacement.objects.create(
+            **scope(self.target), local_key=LocalPsk.objects.get(identity=user), policy=policy,
+            group="Local", entry=entry, vlan=210, deployed_revision=1,
+        )
+        self.target.fortigatepreviewschedule_set.update(auto_replace=True, change_pending_at=None)
+        psk.save(user.pk, admin, "fixture-new-key", PskEvent.Action.MANUAL, 1)
+        before = {"profiles": [{"name": "Campus", "groups": [{
+            "name": "Local", "vlan": 210, "key_count": 1, "key_names": [entry],
+            "key_client_limits": {entry: {"mode": "default", "maximum": None}},
+        }]}]}
+        after = deepcopy(before)
+        after["profiles"][0]["groups"][0]["key_revisions"] = {entry: 2}
+        with (
+            patch("infrastructure.preview_schedule.read_inventory", side_effect=[before, after]),
+            patch("infrastructure.automatic.profile_request", side_effect=[before, after, after]),
+            patch("infrastructure.automatic.fortigate_access", return_value=nullcontext(("fixture", None))),
+            patch("infrastructure.automatic.fortigate.replace_key_passphrase") as replace,
+        ):
+            self.assertTrue(preview_schedule.process_one())
+            self.assertTrue(automatic.process_one())
+            self.assertTrue(automatic.process_one())
+            self.assertTrue(preview_schedule.process_one())
+        replace.assert_called_once()
+        self.assertEqual(replace.call_args.args[-3:], (entry, "fixture-new-key", 2))
+        self.assertFalse(SyncRun.objects.exists())
+        placement.refresh_from_db()
+        self.assertEqual(placement.deployed_revision, 2)
+        self.assertEqual(self.target.fortigatepreviewschedule_set.get().runs.first().result["counts"], {"No change": 1})
 
     def test_removals_apply_below_threshold_and_hold_above_it(self):
         self.sync()
