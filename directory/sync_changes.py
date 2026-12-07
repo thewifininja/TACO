@@ -10,6 +10,7 @@ from .models import Membership, RemoteUserGroup
 
 
 def content_digest(org_units, groups, users, memberships):
+    groups = [(key, email, name) if name else (key, email) for key, email, name in groups]
     normalized = [
         sorted(org_units, key=lambda record: record[0]), sorted(groups), sorted(users), sorted(memberships),
     ]
@@ -25,7 +26,7 @@ def snapshot_digest(snapshot):
 def backfill_digest(run):
     run.content_digest = content_digest(
         run.org_units.values_list("external_id", "path", "parent__external_id"),
-        run.groups.values_list("external_id", "email"),
+        run.groups.values_list("external_id", "email", "name"),
         run.identities.values_list("external_id", "email", "display_name", "org_unit__external_id", "suspended"),
         Membership.objects.filter(identity__run=run).values_list("identity__external_id", "group__external_id"),
     )

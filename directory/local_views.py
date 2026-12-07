@@ -181,7 +181,12 @@ def edit_user_psk(request, identity, action, *, legacy):
                     else:
                         value = data["key"]
                         event = PskEvent.Action.MANUAL
-                    psk.save(identity.pk, request.user, value, event, data["revision"])
+                    psk.save(
+                        identity.pk, request.user, value, event, data["revision"],
+                        email_after_deployment=data["email_after_deployment"],
+                    )
+                    if data["email_after_deployment"]:
+                        messages.success(request, "Wi-Fi key saved. Email will wait for confirmed deployment.")
                     return redirect(psk_editor_url(identity.pk, legacy=legacy))
             else:
                 return render(request, "400.html", status=400)
@@ -199,6 +204,7 @@ def edit_user_psk(request, identity, action, *, legacy):
         "generate_form": generate_form,
         "manual_form": manual_form,
         "constraints_form": constraints_form,
+        "can_email_key": identity.enabled and delivery.valid_recipient(identity.email) and delivery.delivery_available(),
         "error": error,
     }
 

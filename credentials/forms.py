@@ -94,7 +94,11 @@ class PskGenerationSettingsForm(forms.Form):
         return psk.generate(self.cleaned_data["minimum"], self.cleaned_data["maximum"], groups)
 
 
-class GeneratePskForm(PskForm, PskGenerationSettingsForm):
+class KeyEditForm(PskForm):
+    email_after_deployment = forms.BooleanField(required=False, label="Email this key after deployment")
+
+
+class GeneratePskForm(KeyEditForm, PskGenerationSettingsForm):
     field_order = [
         "revision", "generation_style", "minimum", "maximum", "character_sets",
         "word_count", "separator", "confirm_replace",
@@ -116,7 +120,7 @@ class ManualKeySettingsForm(forms.Form):
         return key
 
 
-class ManualPskForm(PskForm, ManualKeySettingsForm):
+class ManualPskForm(KeyEditForm, ManualKeySettingsForm):
     field_order = ["revision", "key", "confirm_replace"]
 
 

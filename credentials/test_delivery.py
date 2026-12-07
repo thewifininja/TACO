@@ -275,3 +275,134 @@ class KeyDeliveryTests(TestCase):
             self.assertTrue(delivery.process_one())
             send.assert_not_called()
         self.assertEqual(PskDelivery.objects.get().status, PskDelivery.Status.CANCELED)
+
+    def second_remote_placement(self, revision):
+        target = FortiGate.objects.create(name="Second gate", origin="https://second.example.test", profile="Annex")
+        policy = DeploymentPolicy.objects.create(
+            **scope(target), name="Annex policy", remote_group=self.policy.remote_group, vlan=217,
+            group_limit=50, max_profile_groups=10, max_profile_keys=500, deliver_new_remote_keys=True,
+        )
+        return FortiGateKeyPlacement.objects.create(
+            **scope(target), policy=policy, remote_key=self.key, group="Guest", entry="dummy-alex",
+            vlan=217, deployed_revision=revision,
+        )
+
+    def test_bulk_group_preview_waits_for_all_profiles_and_queues_once(self):
+        self.client.force_login(self.admin)
+        group = self.policy.remote_group
+        second = self.second_remote_placement(1)
+        url = reverse("psk_bulk_delivery_preview", args=["groups"])
+        selection = {"selected_ids": f"remote:{group.pk}"}
+        response = self.client.post(url, selection)
+        self.assertContains(response, "Waiting for replacement deployment")
+        self.assertContains(response, "No confirmed deployment")
+        self.assertNotContains(response, self.key_value)
+        second.deployed_revision = self.key.revision
+        second.save()
+        response = self.client.post(url, selection)
+        self.assertContains(response, "Approve and queue 1 email")
+        self.assertFalse(PskDelivery.objects.exists())
+        approval = {"approval": response.context["approval"], "action": "approve"}
+        self.assertRedirects(self.client.post(url, approval), reverse("psk_delivery_settings"))
+        self.assertContains(self.client.post(url, approval), "Email already queued or requested")
+        delivery.queue_first_deployments(second.policy, [second])
+        self.assertEqual(PskDelivery.objects.count(), 1)
+        self.verify_email()
+        second.delete()
+        self.placement.delete()
+        self.assertContains(self.client.post(url, selection), "Already delivered")
+
+    def test_bulk_local_preview_binds_address_and_worker_revalidates(self):
+        group = LocalGroup.objects.create(name="Dummy local guests")
+        user = LocalIdentity.objects.create(username="guest", display_name="Guest", email="guest@example.test")
+        user.groups.add(group)
+        LocalIdentity.objects.create(username="other", display_name="Other").groups.add(group)
+        psk.save(user.pk, self.admin, self.key_value, PskEvent.Action.MANUAL, 0)
+        policy = DeploymentPolicy.objects.create(
+            **scope(self.target), name="Local policy", local_group=group, vlan=217,
+            group_limit=50, max_profile_groups=10, max_profile_keys=500,
+        )
+        FortiGateKeyPlacement.objects.create(
+            **scope(self.target), local_key=user.psk, policy=policy, group="Guest", entry="local-guest",
+            vlan=217, deployed_revision=1,
+        )
+        url = reverse("psk_bulk_delivery_preview", args=["local"])
+        self.client.force_login(self.staff)
+        self.assertEqual(self.client.post(url, {"users": [user.pk]}).status_code, 403)
+        self.client.force_login(self.admin)
+        page = self.client.post(url, {"users": [user.pk]})
+        user.email = "changed@example.test"
+        user.save()
+        updated = self.client.post(url, {"approval": page.context["approval"], "action": "approve"})
+        self.assertContains(updated, "Review this updated preview")
+        self.assertFalse(PskDelivery.objects.exists())
+        self.assertRedirects(self.client.post(url, {
+            "approval": updated.context["approval"], "action": "approve",
+        }), reverse("psk_delivery_settings"))
+        user.groups.clear()
+        with patch("accounts.smtp.send") as send:
+            self.assertTrue(delivery.process_one())
+            send.assert_not_called()
+        self.assertEqual(PskDelivery.objects.get().status, PskDelivery.Status.CANCELED)
+
+    def test_remote_single_editor_waits_for_all_tracked_profiles(self):
+        second = self.second_remote_placement(self.key.revision)
+        identity = remote_psk.latest_run(self.source).identities.get(external_id="alex")
+        self.client.force_login(self.admin)
+        url = reverse("edit_remote_psk", args=[identity.pk])
+        self.assertContains(self.client.get(url), "Email this key after deployment")
+        self.assertRedirects(self.client.post(url, {
+            "action": "manual", "manual-key": self.key_value, "manual-revision": self.key.revision,
+            "manual-confirm_replace": "on", "manual-email_after_deployment": "on",
+        }), url)
+        intent = PskReplacementEmail.objects.get(remote_key=self.key)
+        self.assertEqual(intent.requested_by, self.admin)
+        self.assertIsNone(intent.regeneration_id)
+        self.assertEqual(intent.required_placements, [self.placement.pk, second.pk])
+        self.placement.deployed_revision = intent.revision
+        self.placement.save()
+        replacement_email.confirm([self.placement])
+        self.assertFalse(delivery.process_one())
+        second.deployed_revision = intent.revision
+        second.save()
+        replacement_email.confirm([second])
+        self.verify_email()
+
+    def test_local_single_editor_emails_first_key_after_verified_deployment(self):
+        group = LocalGroup.objects.create(name="Local policy group")
+        identity = LocalIdentity.objects.create(username="new-guest", display_name="Guest", email="guest@example.test")
+        identity.groups.add(group)
+        self.client.force_login(self.admin)
+        url = reverse("local_user_edit", args=[identity.pk])
+        self.assertContains(self.client.get(url), "Email this key after deployment")
+        self.assertRedirects(self.client.post(url, {
+            "action": "manual", "manual-key": self.key_value, "manual-revision": 0,
+            "manual-email_after_deployment": "on",
+        }), f"{url}#wifi-psk")
+        self.assertFalse(delivery.process_one())
+        policy = DeploymentPolicy.objects.create(
+            **scope(self.target), name="Local policy", local_group=group, vlan=217,
+            group_limit=50, max_profile_groups=10, max_profile_keys=500,
+        )
+        placement = FortiGateKeyPlacement.objects.create(
+            **scope(self.target), local_key=identity.psk, policy=policy, group="Guest", entry="local-guest",
+            vlan=217, deployed_revision=1,
+        )
+        replacement_email.confirm([placement])
+        self.assertFalse(delivery.queue_local_provisioning_email(
+            placement, identity, self.admin, approved_recipient=identity.email,
+        ))
+        self.verify_email(identity.email)
+
+    def test_bulk_preview_skips_failed_mail_until_an_explicit_resend(self):
+        identity = remote_psk.latest_run(self.source).identities.get(external_id="alex")
+        PskDelivery.objects.create(
+            placement=self.placement, recipient=identity.email, revision=self.key.revision,
+            status=PskDelivery.Status.FAILED,
+        )
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse("psk_bulk_delivery_preview", args=["remote"]), {
+            "records": [identity.pk],
+        })
+        self.assertContains(response, "Previous delivery failed")
+        self.assertNotContains(response, "Approve and queue")

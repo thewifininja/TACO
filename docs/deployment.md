@@ -6,6 +6,7 @@
 - [Configure the host and HTTPS](#configure-the-host-and-https)
 - [Configure operators and SMTP](#settings-and-operator-accounts)
 - [Connect Google Workspace](#connect-google-workspace)
+- [Connect Microsoft Entra ID](#connect-microsoft-entra-id)
 - [Set up the FortiGate](#set-up-a-fortigate)
 - [Run the first live pilot](#first-live-rollout)
 - [Portable backups and disaster recovery](#portable-backups-and-disaster-recovery)
@@ -14,7 +15,7 @@
 
 ## Install a tagged image
 
-Use a Linux host with Docker Engine, the Docker Compose plugin, Git, OpenSSL, and curl. Make sure the host has persistent storage for PostgreSQL and access to GitHub Container Registry. The bundled stack runs PostgreSQL 17. Before connecting live integrations, confirm that the host can reach Google Workspace, the FortiGate management addresses, and your SMTP relay.
+Use a Linux host with Docker Engine, the Docker Compose plugin, Git, OpenSSL, and curl. Make sure the host has persistent storage for PostgreSQL and access to GitHub Container Registry. The bundled stack runs PostgreSQL 17. Before connecting live integrations, confirm that the host can reach your directory provider, the FortiGate management addresses, and your SMTP relay.
 
 This example uses the published Phase 1 release candidate. Use the same tag for the deployment files and the container image. [TACO v0.1.0-rc.1](https://github.com/thewifininja/TACO/tree/v0.1.0-rc.1)
 
@@ -187,6 +188,10 @@ To send one key, open a local or remote user's key editor and choose **Send Wi-F
 
 For a local account, enable **Email the Wi-Fi key after its first FortiGate deployment** on the user form. The option is also available when editing a user who has no verified placement. TACO queues the email after verifying deployment and uses the saved address. Automatic first-time email for remote keys is configured per deployment policy. A delivered passphrase remains in the recipient’s mailbox and has the same lifetime as the deployed Wi-Fi key. Replace the deployed key to invalidate a passphrase already emailed.
 
+To send existing keys in bulk, select users in **Local Users** or **Remote Users**, or select groups in **User Groups**. Choose **Preview key email**. The preview shows who can receive a key, who already received or requested one, and who is missing a valid address or confirmed deployment. Group selection includes members across all pages. Approve to queue one email per eligible revision. If the recipients, current revisions, or verified placements changed, review and approve the updated preview. Delivery history is in **Settings → Wi-Fi delivery**. Check failed deliveries there before deliberately resending from the user’s key editor.
+
+On an individual key editor, choose **Email this key after deployment** while generating or saving a manual passphrase. TACO waits for all managed placements recorded when the key was saved. If the key has no managed placement yet, TACO waits for its first verified deployment. Delivery requires the approved email address and a current key.
+
 First-time delivery is tracked per key across infrastructure definitions. A separate profile using the same key does not send a second onboarding email. Use **Send Wi-Fi key** for a deliberate resend. For opted-in bulk replacements, TACO waits for the current revision at the placements recorded when the regeneration runs.
 
 When upgrading from the retrieval-link implementation, review and re-enable delivery in Settings. The migration preserves the subject and custom plain-text wording, replaces the link placeholder with the passphrase placeholder, and cancels old pending emails. Review any custom retrieval instructions before resending. Previously issued retrieval links stop working after the upgrade.
@@ -233,11 +238,22 @@ docker compose -f compose.yaml -f compose.google.yaml up -d --no-build --wait
 ```
 
 
+## Connect Microsoft Entra ID
+
+1. In the Microsoft Entra admin center, register a single-tenant application and note the **Directory (tenant) ID** and **Application (client) ID**.
+2. In **API permissions**, choose **Microsoft Graph → Application permissions**. Add `User.Read.All` and `GroupMember.Read.All`, then grant tenant-wide admin consent. If you have groups with hidden membership, also grant `Member.Read.Hidden`. [Microsoft Graph authentication](https://learn.microsoft.com/en-us/graph/auth-v2-service) · [List group members](https://learn.microsoft.com/en-us/graph/api/group-list-members?view=graph-rest-1.0)
+3. Create a client secret under **Certificates & secrets**. Copy its **Value**. In TACO, open **Remote User Sources → Add source → Microsoft Entra ID**, enter both IDs and the secret value, then save.
+4. Choose **Sync directory**. Check **Sync history** before mapping groups. Use the same group mapping, key generation, and sync scheduling controls as for other named sources.
+
+TACO imports direct users and group memberships from the Microsoft public cloud. Groups without email addresses appear by name. Accounts without a valid `mail` attribute can receive a deployed Wi-Fi key, but TACO excludes them from email delivery. Disabled directory accounts are ineligible for Wi-Fi deployment. Nested memberships and administrative units are outside this connector’s scope.
+
+TACO encrypts the client secret with the directory encryption key. To rotate the secret, save a new value in **Edit connection** and run a sync. The tenant ID stays fixed for a connection. For a different tenant, add a second source. An incomplete import leaves the last successful snapshot in place.
+
 ### Generate keys for remote users
 
 Under **Remote User Sources → Edit connection → Wi-Fi PSK generation**, choose characters with length and character sets, or common words with a word count and separator. These settings apply to new keys for that source.
 
-As a TACO administrator, open **Remote Users** and select **Generate missing PSKs**. With a named Google Workspace or sample source selected, the action covers that source. With no source selected, it covers all named Google Workspace sources. Each enabled source must have a successful latest sync. Generation covers active users across all pages and preserves any key they already have. Use the visibility toggle to reveal a key. Choose the pencil next to an active remote user’s key to regenerate it or enter a manual PSK. The generation form starts with the source’s settings. Replacing an existing key requires confirmation. The same editor lets you override the deployment policy’s concurrent-client limit for that key. Edits and reveals are audited.
+As a TACO administrator, open **Remote Users** and select **Generate missing PSKs**. With a named source selected, the action covers that source. With no source selected, it covers all named Google Workspace and Microsoft Entra ID sources. Each enabled source must have a successful latest sync. Generation covers active users across all pages and preserves any key they already have. Use the visibility toggle to reveal a key. Choose the pencil next to an active remote user’s key to regenerate it or enter a manual PSK. The generation form starts with the source’s settings. Replacing an existing key requires confirmation. The same editor lets you override the deployment policy’s concurrent-client limit for that key. Edits and reveals are audited.
 
 ## Set up a FortiGate
 

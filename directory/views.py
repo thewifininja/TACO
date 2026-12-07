@@ -14,7 +14,7 @@ from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_POST, require_safe
 
 from accounts.activity import record_activity
@@ -27,7 +27,7 @@ from taco.schedule_forms import IntervalForm
 from taco.views import require_operator
 
 from . import deletion
-from .connection_forms import GoogleConnectionForm, SampleConnectionForm
+from .connection_forms import EntraConnectionForm, GoogleConnectionForm, SampleConnectionForm
 from .connection_key import seal
 from .connections import invalidate_active_syncs
 from .google_workspace import SCOPES
@@ -225,6 +225,7 @@ def add_connection(request):
     if form.is_valid():
         routes = {
             DirectoryConnection.Provider.GOOGLE: "directory_connection_new",
+            DirectoryConnection.Provider.ENTRA: "directory_entra_new",
             DirectoryConnection.Provider.MOCK: "directory_sample_new",
         }
         return redirect(routes[form.cleaned_data["provider"]])
@@ -245,7 +246,7 @@ def generate_remote_keys(request):
     if connection:
         sources = sources.filter(pk=connection.pk)
     else:
-        sources = sources.filter(provider=DirectoryConnection.Provider.GOOGLE)
+        sources = sources.exclude(provider=DirectoryConnection.Provider.MOCK)
     try:
         issued, skipped = remote_psk.issue_missing(sources, request.user)
     except psk.PskError as error:
@@ -287,7 +288,7 @@ def remote_users(request):
             ("builtin", context["default_source_label"]),
         ]),
         ("ou", "Filter by OU path", None),
-        ("group", "Filter by group email", None),
+        ("group", "Filter by group name or email", None),
         ("status", "Filter by status", [
             ("", "All statuses"), ("active", "Active"), ("suspended", "Suspended or archived"),
         ]),
@@ -297,14 +298,14 @@ def remote_users(request):
     if query := values.get("q"):
         identities = identities.filter(
             Q(email__icontains=query) | Q(display_name__icontains=query)
-            | Q(org_unit__path__icontains=query) | Q(groups__email__icontains=query),
+            | Q(org_unit__path__icontains=query) | Q(groups__email__icontains=query) | Q(groups__name__icontains=query),
         ).distinct()
     if user := values.get("user"):
         identities = identities.filter(Q(email__icontains=user) | Q(display_name__icontains=user))
     if ou := values.get("ou"):
         identities = identities.filter(org_unit__path__icontains=ou)
     if group := values.get("group"):
-        identities = identities.filter(groups__email__icontains=group).distinct()
+        identities = identities.filter(Q(groups__email__icontains=group) | Q(groups__name__icontains=group)).distinct()
     if status := values.get("status"):
         identities = identities.filter(suspended=status == "suspended")
     page = Paginator(identities, 50).get_page(request.GET.get("page"))
@@ -316,7 +317,7 @@ def remote_users(request):
     if (request.user.is_superuser or (access and access.remote)) and not builtin:
         key_sources = [
             item for item in context["connections"]
-            if (item.pk == connection.pk if connection is not None else access or item.provider == DirectoryConnection.Provider.GOOGLE)
+            if (item.pk == connection.pk if connection is not None else access or item.provider != DirectoryConnection.Provider.MOCK)
         ]
         if key_sources:
             show_keys = True
@@ -361,6 +362,7 @@ def remote_users(request):
 @login_required
 @never_cache
 @sensitive_post_parameters()
+@sensitive_variables("key", "form")
 @require_http_methods(["GET", "HEAD", "POST"])
 def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOGLE):
     require_operator(request)
@@ -377,7 +379,12 @@ def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOG
             provider = instance.provider
 
         sample = provider == DirectoryConnection.Provider.MOCK
-        form_class = SampleConnectionForm if sample else GoogleConnectionForm
+        entra = provider == DirectoryConnection.Provider.ENTRA
+        form_class = {
+            DirectoryConnection.Provider.MOCK: SampleConnectionForm,
+            DirectoryConnection.Provider.ENTRA: EntraConnectionForm,
+            DirectoryConnection.Provider.GOOGLE: GoogleConnectionForm,
+        }[provider]
         form = form_class(
             request.POST if request.method == "POST" else None,
             request.FILES if request.method == "POST" else None,
@@ -396,16 +403,19 @@ def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOG
             if generation_form and generation_form.is_bound:
                 connection.psk_generation_settings = generation_form.cleaned_data
             try:
-                key = form.cleaned_data.get("service_account_key")
-                if key is not None:
+                secret_field = "client_secret" if entra else "service_account_key"
+                key = form.cleaned_data.get(secret_field)
+                if key:
+                    if entra:
+                        key = key.encode()
                     connection.encrypted_key = seal(connection.pk, key)
             except DirectoryImportError as error:
-                form.add_error("service_account_key", str(error))
+                form.add_error(secret_field, str(error))
             else:
                 connection.save()
                 if form.has_changed() or (generation_form and generation_form.has_changed()):
                     record_activity(request.user, "Remote source settings saved", connection.name, administrator_only=True)
-                if instance and {"subject", "enabled", "service_account_key"}.intersection(form.changed_data):
+                if instance and {"subject", "enabled", "service_account_key", "client_id", "client_secret"}.intersection(form.changed_data):
                     invalidate_active_syncs(connection)
                 if instance and {"enabled", "name"}.intersection(form.changed_data):
                     queue_profiles(active_policies().filter(remote_group__connection=connection))
@@ -416,6 +426,7 @@ def edit_connection(request, pk=None, provider=DirectoryConnection.Provider.GOOG
         "form": form,
         "connection": instance,
         "sample": sample,
+        "entra": entra,
         "scopes": SCOPES,
         "generate_form": generation_form,
         "cancel_url": source_url("directory", instance),

@@ -51,7 +51,7 @@ def save_snapshot(run, snapshot):
             del pending[record.id]
 
     groups = DirectoryGroup.objects.bulk_create([
-        DirectoryGroup(run=run, external_id=record.id, email=record.email)
+        DirectoryGroup(run=run, external_id=record.id, email=record.email, name=record.name)
         for record in snapshot.groups
     ])
     identities = Identity.objects.bulk_create([

@@ -13,6 +13,7 @@ class OrgUnitRecord:
 class GroupRecord:
     id: str
     email: str
+    name: str = ""
 
 
 @dataclass(frozen=True)

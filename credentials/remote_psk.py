@@ -36,9 +36,10 @@ def encrypt(cipher, connection_id, external_id, plaintext):
 
 @transaction.atomic
 @sensitive_variables("plaintext", "key")
-def save(connection_id, external_id, operator, plaintext, action, expected_revision):
+def save(connection_id, external_id, operator, plaintext, action, expected_revision, *, email_after_deployment=False):
     connection = DirectoryConnection.objects.select_for_update().get(pk=connection_id)
-    if active_identity(connection, external_id) is None:
+    identity = active_identity(connection, external_id)
+    if identity is None:
         raise PskError("Editing requires an active user in a current successful sync.")
     credential = RemotePsk.objects.filter(connection=connection, external_id=external_id).first()
     revision = credential.revision if credential else 0
@@ -54,6 +55,10 @@ def save(connection_id, external_id, operator, plaintext, action, expected_revis
     credential.revision = revision + 1
     credential.save()
     RemotePskChange.objects.create(credential=credential, operator=operator, action=action)
+    if email_after_deployment:
+        from .replacement_email import register_single
+
+        register_single(credential, identity.email, operator, remote=True)
     queue_remote_keys(connection_id, [external_id])
 
 

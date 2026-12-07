@@ -1,6 +1,7 @@
 from django.utils import timezone
 
 from .connection_key import unseal
+from .entra import EntraDirectory
 from .google_workspace import WorkspaceDirectory
 from .models import DirectoryConnection, SyncRun
 from .providers import DirectoryImportError, MockWorkspace
@@ -27,6 +28,10 @@ class ManagedDirectory:
             raise DirectoryImportError("This directory connection is disabled.")
         if connection.provider == DirectoryConnection.Provider.MOCK:
             return MockWorkspace().fetch_snapshot()
+        if connection.provider == DirectoryConnection.Provider.ENTRA:
+            return EntraDirectory(
+                connection.tenant_id, connection.client_id, unseal(connection.pk, connection.encrypted_key).decode(),
+            ).fetch_snapshot()
         if connection.provider != DirectoryConnection.Provider.GOOGLE:
             raise DirectoryImportError("This directory provider is unsupported.")
         key = unseal(connection.pk, connection.encrypted_key)

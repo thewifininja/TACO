@@ -10,7 +10,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 - The operator interface uses a custom dark layout with responsive navigation. New Compose installations prompt for a one-time administrator setup on the local console before sign-in. The first administrator is signed in automatically. Setup stays closed after successful provisioning, including after deletion of the administrator.
 - Local users are editable in the operator UI. User Groups manages local group definitions and remote groups scoped to named connections. Local membership remains manual. Remote membership supports one group or OU mapping, an additions/removals preview, and explicit application after a successful sync. Local policy preview works on enabled status and direct membership. Local identities exist separately from administrator logins and external snapshots.
 - Administrators can configure generation bounds, enter a manual key, and explicitly reveal the current encrypted WPA2 PSK per enabled local user. Key changes and reveal are audited. Replacements require confirmation and a current revision. The FortiGate lab flow can create one new MPSK group with one existing local PSK. Existing-group additions and revocation remain manual.
-- Multiple simultaneous external directory connections are a design requirement. Google Workspace staff and Microsoft Entra ID students are a representative case. Remote User Sources supports adding, editing, disabling, and syncing multiple Google Workspace connections. Entra ID remains a future adapter.
+- Multiple simultaneous external directory connections are a design requirement. Google Workspace staff and Microsoft Entra ID students are a representative case. Remote User Sources supports adding, editing, disabling, and syncing multiple Workspace and Entra ID connections.
 - The default Compose configuration uses mocks. The optional Google Workspace adapter uses read-only Directory API scopes and domain-wide delegation. Provider setup is in the [deployment guide](deployment.md).
 - A worker claims durable sync requests. Completed snapshots publish atomically, and a failed sync leaves the last successful snapshot usable. Google connection settings can be managed in the operator UI or supplied through the optional Compose configuration.
 - The dashboard is the sign-in landing page. It summarizes source syncs, FortiGate previews, and items that need review. It reads saved run data and links to existing operator workflows.
@@ -21,7 +21,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 - Settings → Email configures SMTP and removal-approval recipients. The worker sends deduplicated alerts for live and scheduled preview holds.
 - TACO serves direct HTTPS by default. The local setup script generates a self-signed localhost certificate, and the CLI and container health checks verify it. Reverse proxies use the explicit proxy mode.
 - Named sources can reconcile saved mappings, issue missing PSKs after a complete sync, and compact old snapshots. Each is configured at the source. Profiles can opt into background remote additions, replacements, client-limit updates, and removals within policy thresholds. Held removals and ambiguous writes require operator review.
-- Wi-Fi delivery has an editable template, sample preview and test email, individual sends, and opt-in remote onboarding after a verified deployment. Recipients redeem expiring one-time links over HTTPS.
+- Wi-Fi delivery emails the current passphrase directly after verified deployment. It supports an editable template, sample preview and test email, individual sends, bulk recipient review, and opt-in email after a key edit or onboarding.
 
 ## Verification and limits
 
@@ -29,7 +29,7 @@ Read this when resuming TACO after a break, chat handoff, or context compaction.
 - Both Compose configurations validated. The Docker daemon denied access to its socket when asked to build the image. The Docker image, PostgreSQL 17 container, and GHCR workflow still need a live run. A GitHub Actions workflow is configured to smoke-test Compose and publish versioned images after tag verification.
 - FortiGate discovery, placement previews, and new-group provisioning were exercised on FortiOS 7.6.6. The pilot provisioned and read back two local and two remote keys. Deployment policies drive VLAN selection, placement, capacity, and client limits. Confirmed ownership records, existing-group reconciliation, and VAP attachment remain pending.
 - The Google adapter succeeded against a pilot Workspace tenant, and TACO generated encrypted keys for the active remote users. Larger directory throughput remains unverified.
-- Direct group membership and scheduled imports are implemented. Nested groups and additional provider adapters remain open. FortiGate automation and old-snapshot compaction are opt-in.
+- Direct group membership and scheduled imports are implemented for Workspace and Entra. Live Entra pilot verification, nested groups, and additional providers remain open. FortiGate automation and old-snapshot compaction are opt-in.
 
 ## Next milestone
 
@@ -49,7 +49,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 1. **Source- and target-scoped operators.** Limit operator permissions to selected directory sources or FortiGates.
 2. **Broader change approvals.** Extend approval thresholds to other large changes, such as key replacements and VLAN moves.
 3. **Activity retention.** Make retention configurable for operator and infrastructure history.
-4. **Directory support.** Add Microsoft Entra ID through Microsoft Graph, on-premises Active Directory through secure LDAP, and Jamf RapidIdentity after confirming its directory API and access requirements. Support nested group membership. Use the existing source-scoped snapshot contract for each connector.
+4. **Directory support.** Pilot Microsoft Entra ID with a real tenant, then add on-premises Active Directory through secure LDAP and Jamf RapidIdentity after confirming its directory API and access requirements. Support nested group membership. Use the existing source-scoped snapshot contract for each connector.
 5. **Live rollout.** Measure a large live directory import, review existing FortiGate policies and capacity before opting profiles into automation, and verify the delivery path with real recipients. The 125,000-user, 10-profile benchmark used synthetic data.
 6. **Guest Wi-Fi desk.** Give reception or school front-office staff access to specific local groups. Let administrators grant guest creation, key reveal, delivery, reset, and retirement separately. Explore default expiration, network access limits, and a simple check-in screen. Enforce group boundaries on the server and record guest access changes in Activity.
 
@@ -168,6 +168,9 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Changed deployment policy group choices to use live FortiGate inventory. | The editor checks group presence again on save. Regression tests cover a deleted cached group, deletion between opening and saving, and a controller read failure. |
 | 2026-12-06 | Aligned deployment policy checkboxes and moved delivery into Provisioning. | The policy editor shows the provisioning option that applies to the selected group type. Saving ignores the other group type’s option. |
 | 2026-12-06 | Deduplicated first-time Wi-Fi delivery across infrastructure definitions. | A local onboarding job is tied to its key across placement changes. Remote onboarding also checks for prior delivery of the same revision and address from another profile. |
+| 2026-12-06 | Rehearsed remote Workspace onboarding and recovery through the browser. | A disposable instance accepted a dummy service account upload, imported five users, staged four active-user keys, and mapped two users. After verified mock FortiGate deployment, only those two emails entered the outbox. A scheduled change added a user, updated another, and held one removal. A failed sync preserved the last good snapshot. Recovery and explicit removal approval verified the intended deletion and preserved the neighbor. No test email was sent. A separate read-only request against the existing Workspace source confirmed live access. |
+| 2026-12-06 | Added bulk Wi-Fi delivery review and opt-in email after a single-user key edit. | Verified staged mail in Chrome and mocked SMTP, including stale approvals, revision deduplication, and waiting for both tracked profiles. No test email was sent to a live address. |
+| 2026-12-06 | Added the Microsoft Entra ID adapter and setup UI. | Mocked Graph imports cover pagination, throttling, group mapping, missing addresses, disabled accounts, and last-good-snapshot recovery. PostgreSQL imported, mapped, and issued keys for 125,000 synthetic users across ten groups in 18.12 seconds and previewed their delivery across ten synthetic controller profiles in 15.46 seconds. A live Entra tenant remains to be tested. |
 
 ## Workstation development
 

@@ -38,6 +38,20 @@ def register(job, credentials):
     ], batch_size=1000)
 
 
+def register_single(credential, recipient, operator, *, remote=False):
+    from .delivery import delivery_available, valid_recipient
+    from .psk import PskError
+
+    if not delivery_available() or not valid_recipient(recipient):
+        raise PskError("Email after deployment requires enabled Wi-Fi delivery and a valid recipient address.")
+    key_field = "remote_key_id" if remote else "local_key_id"
+    key = {key_field: credential.pk}
+    required = list(active_placements().filter(**key).order_by("pk").values_list("pk", flat=True))
+    PskReplacementEmail.objects.create(
+        **key, revision=credential.revision, recipient=recipient, required_placements=required, requested_by=operator,
+    )
+
+
 def all_required_confirmed(intent):
     key = {"remote_key_id": intent.remote_key_id} if intent.remote_key_id else {"local_key_id": intent.local_key_id}
     required = intent.required_placements
@@ -95,7 +109,9 @@ def claim():
         return None
     job = PskDelivery.objects.create(
         placement_id=intent.confirmed_placement_id, revision=intent.revision,
-        recipient=intent.recipient, requested_by_id=intent.regeneration.created_by_id,
+        recipient=intent.recipient, requested_by_id=(
+            intent.regeneration.created_by_id if intent.regeneration_id else intent.requested_by_id
+        ),
         status=PskDelivery.Status.SENDING, claimed_at=timezone.now(),
     )
     intent.delivery = job

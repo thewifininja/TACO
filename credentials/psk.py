@@ -71,7 +71,7 @@ def encrypt_local(cipher, identity_id, plaintext):
 
 @transaction.atomic
 @sensitive_variables("plaintext", "key", "ciphertext")
-def save(identity_id, operator, plaintext, action, expected_revision):
+def save(identity_id, operator, plaintext, action, expected_revision, *, email_after_deployment=False):
     identity = lock_enabled_identity(identity_id)
     credential = LocalPsk.objects.filter(identity=identity).first()
     revision = credential.revision if credential else 0
@@ -87,6 +87,10 @@ def save(identity_id, operator, plaintext, action, expected_revision):
     credential.revision = revision + 1
     credential.save()
     PskEvent.objects.create(credential=credential, operator=operator, action=action)
+    if email_after_deployment:
+        from .replacement_email import register_single
+
+        register_single(credential, identity.email, operator)
     queue_local_user(identity_id)
 
 

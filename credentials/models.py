@@ -172,13 +172,23 @@ class PskDelivery(models.Model):
     sent_at = models.DateTimeField(null=True)
     redeemed_at = models.DateTimeField(null=True)
     status = models.CharField(max_length=8, choices=Status.choices, default=Status.QUEUED)
+    bulk_key_revision = models.CharField(max_length=80, blank=True)
+    required_placements = models.JSONField(default=list, blank=True)
 
     class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["bulk_key_revision"],
+                condition=~models.Q(bulk_key_revision="") & models.Q(status__in=["queued", "sending", "sent"]),
+                name="unique_live_bulk_delivery_revision",
+            ),
+        ]
         indexes = [models.Index(fields=["status", "available_at", "created_at"])]
 
 
 class PskReplacementEmail(models.Model):
-    regeneration = models.ForeignKey(PskRegeneration, on_delete=models.CASCADE, related_name="replacement_emails")
+    regeneration = models.ForeignKey(PskRegeneration, null=True, on_delete=models.CASCADE, related_name="replacement_emails")
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
     local_key = models.ForeignKey(LocalPsk, null=True, on_delete=models.CASCADE)
     remote_key = models.ForeignKey(RemotePsk, null=True, on_delete=models.CASCADE)
     revision = models.PositiveIntegerField()

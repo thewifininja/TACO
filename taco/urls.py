@@ -3,7 +3,7 @@ from django.urls import path
 
 from accounts import backup_views, email_settings, operators, upgrade
 from accounts.setup import provision_administrator
-from credentials import delivery_views, regeneration_views
+from credentials import bulk_delivery_views, delivery_views, regeneration_views
 from credentials.views import edit_remote_psk, reset_local_psk, reset_remote_psk, reveal_local_psk, reveal_remote_psk
 from directory import bulk_delete_views, group_views, local_views
 from directory import views as directory
@@ -29,6 +29,7 @@ urlpatterns = [
     path("settings/updates/", upgrade.updates, name="local_updates"),
     path("settings/backups/", backup_views.backup_settings, name="backup_settings"),
     path("settings/backups/<uuid:pk>/", backup_views.download, name="backup_download"),
+    path("settings/wifi-delivery/preview/<str:kind>/", bulk_delivery_views.preview, name="psk_bulk_delivery_preview"),
     path("settings/wifi-delivery/", delivery_views.settings_page, name="psk_delivery_settings"),
     path("settings/wifi-delivery/test/", delivery_views.test_email, name="psk_delivery_test"),
     path("bulk-keys/", regeneration_views.jobs, name="psk_regeneration_jobs"),
@@ -57,6 +58,7 @@ urlpatterns = [
     path("remote-users/", directory.remote_users, name="remote_users"),
     path("directory/connections/add/", directory.add_connection, name="directory_connection_add"),
     path("directory/connections/sample/new/", directory.edit_connection, {"provider": "mock"}, name="directory_sample_new"),
+    path("directory/connections/entra/new/", directory.edit_connection, {"provider": "entra"}, name="directory_entra_new"),
     path("directory/connections/new/", directory.edit_connection, name="directory_connection_new"),
     path("directory/connections/<uuid:pk>/", directory.edit_connection, name="directory_connection_edit"),
     path("directory/connections/<uuid:pk>/delete/", directory.delete_connection, name="directory_connection_delete"),

@@ -28,7 +28,11 @@ Support independent external connections running side by side. A school could sy
 
 Identify imported users, groups, and OUs by connection and provider object ID. Names and emails are display and search attributes. Where records overlap across connections, any account linking must be explicit. Adapters advertise the capabilities they support, so rules can use Google OUs where available and use groups for a provider that exposes a different organizational model.
 
-Administrators can add and manage multiple Google Workspace connections from the Remote User Sources table and source-type picker. A persistent connection has a stable UUID, an immutable provider customer ID, and an encrypted service account key. The worker dispatches queued work by connection and queues due syncs for enabled named sources. Remote Users reads the latest successful sync per source, with optional source and name/email filters. Sample data is selected explicitly and stays outside the configured-source list. Disabling a connection or editing its credentials invalidates active syncs and retains the last successful snapshot.
+Administrators can add and manage multiple Google Workspace and Microsoft Entra ID connections from the Remote User Sources table and source-type picker. A persistent connection has a stable UUID, an immutable Workspace customer ID or Entra tenant ID, and encrypted provider credentials. The worker dispatches queued work by connection and queues due syncs for enabled named sources. Remote Users reads the latest successful sync per source, with optional source and name/email filters. Sample data is selected explicitly and stays outside the configured-source list. Disabling a connection or editing its credentials invalidates active syncs and retains the last successful snapshot.
+
+## Microsoft Entra ID
+
+The Entra adapter uses Microsoft Graph v1.0 application permissions to page through users and groups. It reads direct group membership in groups of up to 20 Graph subrequests and retries throttled reads within the sync deadline. The same complete-snapshot publish path and connection-specific IDs drive mapping, key issuance, and FortiGate previews. Entra has a synthetic root organization because administrative units and nested memberships are outside the connector’s scope. [Microsoft Graph JSON batching](https://learn.microsoft.com/en-us/graph/json-batching)
 
 ## Google Workspace pilot
 
@@ -53,7 +57,7 @@ Local groups have manually managed membership through the Local Users editor. Re
 
 The credentials module stores one current WPA2 key per enabled local identity in the pilot, either manually entered or randomly generated from operator-selected length bounds and character sets. It binds authenticated ciphertext to that identity and stores the encryption key outside PostgreSQL. Only the web process receives the key mount. Key writes compare the submitted revision under a lock to prevent stale or duplicate replacements. An explicit reveal writes an audit event before sending the uncached response.
 
-Wi-Fi delivery runs in the SMTP worker. A queued job stores the recipient, placement, and revision. The worker revalidates those references before decrypting the passphrase in memory and rendering the text and optional HTML parts. Automatic onboarding is a separate per-policy option. Administrator previews and test sends use a sample passphrase.
+Wi-Fi delivery runs in the SMTP worker. A queued job stores the recipient, placement, and revision. Bulk delivery rechecks a signed preview against current recipient and deployment state, queues eligible revisions once, and records the approving administrator. A single-user edit can register an email intent in the same transaction as the key revision. Both paths reuse the existing mail worker. The worker revalidates those references before decrypting the passphrase in memory and rendering the text and optional HTML parts. Automatic onboarding is a separate per-policy option. Administrator previews and test sends use a sample passphrase.
 
 ## Later milestones
 
@@ -82,6 +86,6 @@ Read-only inventory discovery and the offline placement estimator are available 
 ### Remote PSK generation
 
 - In the pilot, issue one current WPA2 PSK per remote identity in this TACO instance. Identify the user by their directory connection and stable provider user ID. A name, email, group, VLAN, or FortiGate profile change does not require a different key. Connections remain independent. Separate key scopes for distinct networks can be introduced if required.
-- Administrators use **Generate missing PSKs** in Remote Users. It covers the selected named Google Workspace source or all named Google sources when none is selected. An active user needs a successful latest sync on an enabled source. Search and pagination do not limit issuance. Group mapping and infrastructure policy are independent of issuance.
+- Administrators use **Generate missing PSKs** in Remote Users. It covers the selected named source or all named Workspace and Entra sources when none is selected. An active user needs a successful latest sync on an enabled source. Search and pagination do not limit issuance. Group mapping and infrastructure policy are independent of issuance.
 - Reuse the local WPA2 password generator and authenticated encryption. Generate 32 random alphanumeric characters. Bind ciphertext to the directory connection and stable provider user ID, keep plaintext out of previews and logs, and record the issuing operator and time. Retries preserve existing keys.
 - Keep generation, delivery, and FortiGate deployment as separate actions. Start with audited administrator reveal. A routine directory sync does not issue or rotate a key. Suspension or disappearance blocks new issuance and reveal. Flag already provisioned entries for revocation review once placement ownership is tracked.

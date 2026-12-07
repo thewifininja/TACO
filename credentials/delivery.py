@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -70,7 +70,7 @@ def placement_recipient(placement):
             return None
         if not group.members.filter(identity__external_id=credential.external_id).exists():
             return None
-        identity = snapshot.identities.filter(external_id=credential.external_id, suspended=False).first()
+        identity = snapshot.identities.managed().filter(external_id=credential.external_id, suspended=False).first()
     elif placement.local_key_id and policy.local_group_id:
         credential = placement.local_key
         identity = credential.identity
@@ -96,8 +96,9 @@ def queue_local_provisioning_email(placement, identity, operator, *, approved_re
     ).exists():
         return False
     if PskDelivery.objects.filter(
-        placement__local_key_id=placement.local_key_id, revision=placement.deployed_revision,
-        recipient=recipient, status__in=ACTIVE_OR_SENT,
+        Q(placement__local_key_id=placement.local_key_id, recipient=recipient)
+        | Q(bulk_key_revision=f"local:{placement.local_key_id}:{placement.deployed_revision}"),
+        revision=placement.deployed_revision, status__in=ACTIVE_OR_SENT,
     ).exists():
         return False
     _, created = PskDelivery.objects.get_or_create(first_local_key_id=placement.local_key_id, defaults={
@@ -130,6 +131,12 @@ def queue_first_deployments(policy, placements):
         placement__remote_key_id__in=key_ids, revision=F("placement__remote_key__revision"),
         status__in=ACTIVE_OR_SENT,
     ).values_list("placement__remote_key_id", "recipient"))
+    bulk_revisions = set(PskDelivery.objects.filter(
+        bulk_key_revision__in=[
+            f"remote:{placement.remote_key_id}:{placement.deployed_revision}" for placement in placements
+        ],
+        status__in=ACTIVE_OR_SENT,
+    ).values_list("bulk_key_revision", flat=True))
     queued = [
         PskDelivery(
             placement=placement, first_remote_key_id=placement.remote_key_id,
@@ -138,6 +145,7 @@ def queue_first_deployments(policy, placements):
         for placement in placements
         if valid_recipient(addresses.get(key_ids.get(placement.remote_key_id)))
         and (placement.remote_key_id, addresses[key_ids[placement.remote_key_id]]) not in previously_queued
+        and f"remote:{placement.remote_key_id}:{placement.deployed_revision}" not in bulk_revisions
     ]
     PskDelivery.objects.bulk_create(queued, ignore_conflicts=True, batch_size=1000)
 
@@ -173,8 +181,10 @@ def process_one():
     if job is None:
         return False
     intent = getattr(job, "replacement_email", None)
-    if intent is None:
+    if intent is None and not job.bulk_key_revision:
         return deliver(job)
+    if job.bulk_key_revision:
+        return deliver_bulk(job)
     with transaction.atomic():
         if intent.remote_key_id:
             owner = DirectoryConnection.objects.filter(pk=intent.remote_key.connection_id)
@@ -187,6 +197,34 @@ def process_one():
         if job.status != PskDelivery.Status.SENDING:
             return True
         return deliver(job, replacing=True)
+
+
+@transaction.atomic
+def deliver_bulk(job):
+    placement = job.placement
+    if placement is None:
+        set_status(job, PskDelivery.Status.CANCELED, "Wi-Fi delivery canceled")
+        return True
+    if placement.remote_key_id:
+        owner = DirectoryConnection.objects.filter(pk=placement.remote_key.connection_id)
+        key = {"remote_key_id": placement.remote_key_id}
+    else:
+        owner = LocalIdentity.objects.filter(pk=placement.local_key.identity_id)
+        key = {"local_key_id": placement.local_key_id}
+    if not owner.select_for_update().exists():
+        set_status(job, PskDelivery.Status.CANCELED, "Wi-Fi delivery canceled")
+        return True
+
+    job.refresh_from_db()
+    if job.status != PskDelivery.Status.SENDING:
+        return True
+    if job.required_placements:
+        tracked = replacement_email.active_placements().filter(**key)
+        confirmed = set(tracked.filter(deployed_revision=job.revision).values_list("pk", flat=True))
+        if not set(job.required_placements) <= confirmed or tracked.exclude(pk__in=confirmed).exists():
+            set_status(job, PskDelivery.Status.CANCELED, "Wi-Fi delivery canceled")
+            return True
+    return deliver(job)
 
 
 @sensitive_variables("key", "message")

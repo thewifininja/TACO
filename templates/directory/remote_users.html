@@ -19,13 +19,14 @@
       <form method="post" action="{{ generate_url }}">
         {% csrf_token %}
         <button class="button secondary" type="submit"
-                title="Generate for all active users in {% if connection %}this source{% else %}configured Google sources{% endif %}, across all pages">Generate missing PSKs</button>
+                title="Generate for all active users in {% if connection %}this source{% else %}configured sources{% endif %}, across all pages">Generate missing PSKs</button>
       </form>
       {% endif %}
       {% if rows and user.is_superuser %}
       <form id="remote-key-selection" class="actions" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'directory_bulk_delete' 'remote-users' %}">
         {% csrf_token %}
         {% if show_keys %}<button class="button secondary" type="submit" formaction="{% url 'preview_remote_regeneration' %}">Preview regeneration</button>{% endif %}
+        <button class="button secondary" type="submit" formaction="{% url 'psk_bulk_delivery_preview' 'remote' %}">Preview key email</button>
         <button class="button secondary sync-destructive" type="submit">Delete selected</button>
       </form>
       {% endif %}
@@ -65,7 +66,7 @@
           <td><strong>{{ identity.display_name }}</strong><div class="muted">{{ identity.email }}</div></td>
           <td>{{ source_name }}</td>
           <td>{{ identity.org_unit.path }}</td>
-          <td>{% for group in identity.groups.all %}{{ group.email }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</td>
+          <td>{% for group in identity.groups.all %}{{ group }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</td>
           <td>{% if identity.suspended %}<span class="status neutral">Suspended or archived</span>{% else %}<span class="status succeeded">Active</span>{% endif %}</td>
           {% if show_keys %}
           <td>

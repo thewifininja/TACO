@@ -13,7 +13,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from directory.models import DirectoryConnection, Identity, LocalIdentity
 from taco.views import require_operator
 
-from . import psk, remote_psk
+from . import delivery, psk, remote_psk
 from .forms import GeneratePskForm, KeyConstraintsForm, ManualPskForm, PskForm, PskGenerationSettingsForm
 from .models import LocalPsk, PskEvent, RemotePsk
 
@@ -166,14 +166,19 @@ def edit_remote_psk(request, pk):
             try:
                 remote_psk.save(
                     connection.pk, identity.external_id, request.user, plaintext, event, form.cleaned_data["revision"],
+                    email_after_deployment=form.cleaned_data["email_after_deployment"],
                 )
             except psk.PskError as error:
                 form.add_error(None, str(error))
             else:
-                messages.success(request, "Remote Wi-Fi PSK saved.")
+                if form.cleaned_data["email_after_deployment"]:
+                    messages.success(request, "Wi-Fi key saved. Email will wait for confirmed deployment.")
+                else:
+                    messages.success(request, "Remote Wi-Fi PSK saved.")
                 return redirect(editor_url)
     return render(request, "credentials/remote_psk.html", {
         "identity": identity, "connection": connection, "credential": credential,
         "generate_form": generate_form, "manual_form": manual_form, "key_form_url": editor_url,
         "constraints_form": constraints_form,
+        "can_email_key": delivery.valid_recipient(identity.email) and delivery.delivery_available(),
     })

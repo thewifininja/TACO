@@ -54,7 +54,8 @@ class OrgUnit(models.Model):
 class DirectoryGroup(models.Model):
     run = models.ForeignKey(SyncRun, on_delete=models.CASCADE, related_name="groups")
     external_id = models.CharField(max_length=255)
-    email = models.EmailField()
+    email = models.EmailField(blank=True)
+    name = models.CharField(max_length=255, blank=True)
 
     class Meta:
         constraints = [
@@ -62,7 +63,7 @@ class DirectoryGroup(models.Model):
         ]
 
     def __str__(self):
-        return self.email
+        return self.name or self.email
 
 
 class IdentityQuerySet(models.QuerySet):
@@ -74,7 +75,7 @@ class IdentityQuerySet(models.QuerySet):
 class Identity(models.Model):
     run = models.ForeignKey(SyncRun, on_delete=models.CASCADE, related_name="identities")
     external_id = models.CharField(max_length=255)
-    email = models.EmailField()
+    email = models.EmailField(blank=True)
     display_name = models.CharField(max_length=255)
     suspended = models.BooleanField(default=False)
     org_unit = models.ForeignKey(OrgUnit, on_delete=models.CASCADE)
@@ -139,6 +140,7 @@ class LocalIdentity(models.Model):
 class DirectoryConnection(models.Model):
     class Provider(models.TextChoices):
         GOOGLE = "google", "Google Workspace"
+        ENTRA = "entra", "Microsoft Entra ID"
         MOCK = "mock", "Sample directory"
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
@@ -146,6 +148,8 @@ class DirectoryConnection(models.Model):
     provider = models.CharField(max_length=20, choices=Provider, default=Provider.GOOGLE)
     customer_id = models.CharField(max_length=24)
     subject = models.EmailField()
+    tenant_id = models.UUIDField(null=True, blank=True)
+    client_id = models.UUIDField(null=True, blank=True)
     encrypted_key = models.BinaryField(editable=False)
     psk_generation_settings = models.JSONField(default=dict, blank=True)
     prepare_on_sync = models.BooleanField(default=False)
