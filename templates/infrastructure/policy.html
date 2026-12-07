@@ -7,6 +7,9 @@
     <p class="muted">{{ target.name }} · VDOM {{ target.vdom }} · {{ target.profile }}</p>
   </div>
 </header>
+{% if inventory_error %}
+<p class="notice" role="alert">TACO needs live FortiGate inventory to save this policy. {{ inventory_error }}</p>
+{% endif %}
 <form method="post" class="card editor stack policy-editor" novalidate>
   {% csrf_token %}
   {{ form.non_field_errors }}
@@ -58,8 +61,8 @@
           <legend>{{ form.approved_groups.label }}</legend>
           {{ form.approved_groups }}
         </fieldset>
-        {% else %}
-        <p class="muted">The last scan found no existing groups to approve.</p>
+        {% elif not inventory_error %}
+        <p class="muted">This FortiGate profile has no existing groups to approve.</p>
         {% endif %}
         {{ form.approved_groups.errors }}
         <div><label class="check">{{ form.allow_create }} {{ form.allow_create.label }}</label>{{ form.allow_create.errors }}</div>

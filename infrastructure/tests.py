@@ -316,6 +316,7 @@ class FortiGateOnboardingTests(TestCase):
             {"name": "Staff", "vlan": 911, "key_count": 25},
         ]}]}
         target.save()
+        self.enterContext(patch("infrastructure.views.profile_request", side_effect=lambda selected: selected.inventory))
         students = LocalGroup.objects.create(name="Students")
         url = reverse("deployment_policy_new", args=[target.pk])
         new_page = self.client.get(url)
@@ -380,3 +381,47 @@ class FortiGateOnboardingTests(TestCase):
         self.assertContains(self.client.post(url, {**data, "approved_groups": []}), "selected FortiGate profile changed")
         self.assertEqual(DeploymentPolicy.objects.count(), 1)
         self.assertEqual(self.client.get(preview_url).status_code, 404)
+
+    def test_policy_choices_use_live_groups_and_save_rechecks_that_they_still_exist(self):
+        from directory.models import LocalGroup
+
+        from .models import DeploymentPolicy
+
+        target = self.save_connection()
+        target.profile = "Campus"
+        target.inventory = {"profiles": [{"name": "Campus", "groups": [
+            {"name": "Deleted-001", "vlan": 210, "key_count": 1},
+        ]}]}
+        target.save()
+        local_group = LocalGroup.objects.create(name="Guests")
+        url = reverse("deployment_policy_new", args=[target.pk])
+        live = {"profiles": [{"name": "Campus", "groups": [
+            {"name": "Present-001", "vlan": 210, "key_count": 1},
+        ]}]}
+        with patch("infrastructure.views.profile_request", return_value=live) as discover:
+            form = self.client.get(url)
+            self.assertContains(form, "Present-001")
+            self.assertNotContains(form, "Deleted-001")
+            discover.assert_called_once_with(target)
+            fields = {
+                "name": "Guest access", "user_group": f"local:{local_group.pk}", "priority": 10, "vlan": 210,
+                "target_context": form.context["form"].initial["target_context"], "group_limit": 100,
+                "group_headroom": 0, "max_profile_groups": 10, "max_profile_keys": 500,
+                "approved_groups": ["Present-001"],
+            }
+            live["profiles"][0]["groups"] = []
+            missing = self.client.post(url, fields)
+            self.assertContains(missing, "Present-001 is no longer available")
+            self.assertFalse(DeploymentPolicy.objects.exists())
+
+            discover.side_effect = DiscoveryError("Could not reach FortiGate.")
+            offline = self.client.post(url, {**fields, "approved_groups": []})
+            self.assertContains(offline, "TACO needs live FortiGate inventory to save this policy")
+            self.assertNotContains(offline, "Deleted-001")
+            self.assertFalse(DeploymentPolicy.objects.exists())
+            discover.side_effect = None
+            response = self.client.post(url, {**fields, "approved_groups": [], "allow_create": "on", "prefix": "Guests"})
+            self.assertRedirects(response, reverse("fortigate_policies", args=[target.pk]))
+        policy = DeploymentPolicy.objects.get()
+        self.assertTrue(policy.allow_create)
+        self.assertEqual(policy.approved_groups, [])

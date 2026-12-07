@@ -130,6 +130,9 @@ class DeploymentPolicyForm(PlacementForm):
             initial.update({**policy_values(policy), "name": policy.name, "user_group": selection, "priority": policy.priority})
         super().__init__(*args, initial=initial, **kwargs)
         del self.fields["requested"]
+        self.fields["approved_groups"].error_messages["invalid_choice"] = (
+            "%(value)s is no longer available on the selected FortiGate profile. Review the current groups."
+        )
         self.fields["user_group"].choices = [
             ("", "Select a TACO user group"),
             ("Local", [

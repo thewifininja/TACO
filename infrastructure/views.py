@@ -229,18 +229,29 @@ def deployment_policy(request, pk, policy_pk=None):
         if request.method == "POST":
             targets = targets.select_for_update()
         target = get_object_or_404(targets, pk=pk)
-        profile = find_profile(target)
-        if profile is None:
+        if not target.profile:
             messages.info(request, "Scan and select a profile before configuring a deployment policy.")
             return redirect("fortigate_profile", pk=pk)
 
         policies = policies_for(target)
         policy = get_object_or_404(policies, pk=policy_pk) if policy_pk else None
+        inventory_error = ""
+        try:
+            inventory = profile_request(target)
+            profiles = [profile for profile in inventory["profiles"] if profile["name"] == target.profile]
+            if len(profiles) != 1:
+                raise DiscoveryError("The selected MPSK profile was missing or ambiguous on FortiGate.")
+            profile, = profiles
+            if profile["groups"] is None:
+                raise DiscoveryError("FortiGate did not return the MPSK groups in this profile.")
+        except DiscoveryError as error:
+            inventory_error = str(error)
+            profile = {"groups": []}
         form = DeploymentPolicyForm(
             request.POST if request.method == "POST" else None,
             policy=policy, target=target, target_profile=profile,
         )
-        if form.is_valid():
+        if not inventory_error and form.is_valid():
             data = form.cleaned_data
             if policies.exclude(pk=policy_pk).filter(name=data["name"]).exists():
                 form.add_error("name", "A policy with this name already exists on this profile.")
@@ -265,6 +276,7 @@ def deployment_policy(request, pk, policy_pk=None):
 
     return render(request, "infrastructure/policy.html", {
         "form": form, "target": target, "policy": policy,
+        "inventory_error": inventory_error,
     })
 
 
