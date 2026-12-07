@@ -383,7 +383,7 @@ class FortiGateOnboardingTests(TestCase):
         self.assertEqual(self.client.get(preview_url).status_code, 404)
 
     def test_policy_choices_use_live_groups_and_save_rechecks_that_they_still_exist(self):
-        from directory.models import LocalGroup
+        from directory.models import DirectoryConnection, LocalGroup, RemoteUserGroup
 
         from .models import DeploymentPolicy
 
@@ -420,8 +420,18 @@ class FortiGateOnboardingTests(TestCase):
             self.assertNotContains(offline, "Deleted-001")
             self.assertFalse(DeploymentPolicy.objects.exists())
             discover.side_effect = None
-            response = self.client.post(url, {**fields, "approved_groups": [], "allow_create": "on", "prefix": "Guests"})
+            approved = {**fields, "approved_groups": [], "allow_create": "on", "prefix": "Guests",
+                        "auto_provision_local": "on", "deliver_new_remote_keys": "on"}
+            response = self.client.post(url, approved)
             self.assertRedirects(response, reverse("fortigate_policies", args=[target.pk]))
-        policy = DeploymentPolicy.objects.get()
+            remote = RemoteUserGroup.objects.create(name="Remote guests", connection=DirectoryConnection.objects.create(name="Sample"))
+            response = self.client.post(url, {**approved, "name": "Remote access", "user_group": f"remote:{remote.pk}"})
+            self.assertRedirects(response, reverse("fortigate_policies", args=[target.pk]))
+        policy = DeploymentPolicy.objects.get(local_group=local_group)
         self.assertTrue(policy.allow_create)
+        self.assertTrue(policy.auto_provision_local)
+        self.assertFalse(policy.deliver_new_remote_keys)
         self.assertEqual(policy.approved_groups, [])
+        remote_policy = DeploymentPolicy.objects.get(remote_group=remote)
+        self.assertTrue(remote_policy.deliver_new_remote_keys)
+        self.assertFalse(remote_policy.auto_provision_local)

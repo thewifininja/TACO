@@ -166,6 +166,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Added bulk deletion to directory lists. | A signed review identifies selected users, groups, or named sources and their infrastructure impact. Confirmation queues tracked placement retirement through the existing worker. |
 | 2026-12-06 | Fixed bulk retirement when FortiGate rejects the removal script. | TACO reconciles any partial results, retries remaining approved entries individually, and records verified removals independently. Retried two already-approved lab retirements and confirmed the neighboring two-key group was intact. |
 | 2026-12-06 | Changed deployment policy group choices to use live FortiGate inventory. | The editor checks group presence again on save. Regression tests cover a deleted cached group, deletion between opening and saving, and a controller read failure. |
+| 2026-12-06 | Aligned deployment policy checkboxes and moved delivery into Provisioning. | The policy editor shows the provisioning option that applies to the selected group type. Saving ignores the other group type’s option. |
 
 ## Workstation development
 

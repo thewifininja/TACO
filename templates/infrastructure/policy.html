@@ -29,17 +29,24 @@
     <legend>Wi-Fi key constraints</legend>
     <div class="policy-field-grid key-client-limit">
       {% include "infrastructure/policy_field.html" with field=form.client_limit_mode %}
-      <div><label class="check">{{ form.deliver_new_remote_keys }} {{ form.deliver_new_remote_keys.label }}</label>{{ form.deliver_new_remote_keys.errors }}</div>
       <div class="key-client-maximum{% if form.max_key_clients.errors %} has-errors{% endif %}">
         {% include "infrastructure/policy_field.html" with field=form.max_key_clients %}
       </div>
     </div>
   </fieldset>
 
-  <fieldset class="policy-fields">
+  <fieldset class="policy-fields policy-provisioning">
     <legend>Provisioning</legend>
-    <div><label class="check">{{ form.auto_provision_local }} {{ form.auto_provision_local.label }}</label>{{ form.auto_provision_local.errors }}</div>
-    <p class="muted">TACO adds keys for eligible local users within this policy’s VLAN, group, and capacity settings.</p>
+    <div data-policy-group="local">
+      <label class="policy-toggle">{{ form.auto_provision_local }}<span>{{ form.auto_provision_local.label }}</span></label>
+      {{ form.auto_provision_local.errors }}
+      <p class="muted policy-toggle-help">TACO adds keys for eligible users within this policy’s VLAN, group, and capacity settings.</p>
+    </div>
+    <div data-policy-group="remote">
+      <label class="policy-toggle">{{ form.deliver_new_remote_keys }}<span>{{ form.deliver_new_remote_keys.label }}</span></label>
+      {{ form.deliver_new_remote_keys.errors }}
+      <p class="muted policy-toggle-help">TACO queues the email after FortiGate verifies the user’s first key.</p>
+    </div>
   </fieldset>
 
   <details class="policy-advanced" {% if form.show_advanced %}open{% endif %}>
@@ -65,7 +72,7 @@
         <p class="muted">This FortiGate profile has no existing groups to approve.</p>
         {% endif %}
         {{ form.approved_groups.errors }}
-        <div><label class="check">{{ form.allow_create }} {{ form.allow_create.label }}</label>{{ form.allow_create.errors }}</div>
+        <div><label class="policy-toggle">{{ form.allow_create }}<span>{{ form.allow_create.label }}</span></label>{{ form.allow_create.errors }}</div>
         <div class="policy-group-prefix{% if form.prefix.errors %} has-errors{% endif %}">
           {% include "infrastructure/policy_field.html" with field=form.prefix %}
         </div>
