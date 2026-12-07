@@ -19,7 +19,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from accounts.activity import record_activity
 from credentials import delivery, psk, remote_psk, replacement_email
-from credentials.models import KeyClientLimit, LocalPsk, PskDelivery, PskReplacementEmail
+from credentials.models import KeyClientLimit, LocalPsk
 from directory.models import DirectoryConnection, LocalIdentity, RemoteUserGroup
 from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
@@ -339,15 +339,9 @@ def apply_group_addition(target_id, signed_plan, user, *, email_key=False):
         policy=row.winner, deployed_revision=credential.revision,
     )
     replacement_email.confirm([placement])
-    email_queued = False
-    if email_key and not PskReplacementEmail.objects.filter(
-        local_key=credential, revision=credential.revision, recipient=approved_recipient, canceled_at__isnull=True,
-    ).exists():
-        PskDelivery.objects.create(
-            placement=placement, revision=credential.revision, recipient=approved_recipient, requested_by=user,
-        )
-        record_activity(user, "Wi-Fi delivery queued", target.name, administrator_only=True)
-        email_queued = True
+    email_queued = delivery.queue_local_provisioning_email(
+        placement, identity, user, approved_recipient=approved_recipient if email_key else None,
+    )
     queue_target(target)
     return addition, email_queued
 
@@ -574,6 +568,7 @@ def manage_existing_key(target_id, signed_plan, operator):
     policy = next((item for item in policies if item.pk == approved["policy"]), None)
     if policy is None:
         raise ProvisioningCheckError("The deployment policy changed. Preview the policy again.")
+    local_identity = None
     if approved["kind"] == "remove":
         lock_removal_sources(policies)
         policies = list(policies_for(target))
@@ -584,7 +579,7 @@ def manage_existing_key(target_id, signed_plan, operator):
         DirectoryConnection.objects.select_for_update().get(pk=policy.remote_group.connection_id)
     else:
         local_key = get_object_or_404(LocalPsk.objects.only("identity_id"), pk=approved["key"])
-        LocalIdentity.objects.select_for_update().get(pk=local_key.identity_id)
+        local_identity = LocalIdentity.objects.select_for_update().get(pk=local_key.identity_id)
     inventory = profile_request(target, include_key_names=True)
     credentials = policy_credentials(policy)
     eligibility = evaluate_policies(policies)
@@ -643,6 +638,8 @@ def manage_existing_key(target_id, signed_plan, operator):
             entry=placement.entry, revision=approved["revision"], operator=operator,
         )
         replacement_email.confirm([placement])
+        if local_identity and local_identity.first_key_email_recipient:
+            delivery.queue_local_provisioning_email(placement, local_identity, operator)
     elif approved["kind"] == "adopt":
         record_activity(operator, "FortiGate key ownership confirmed", target.name, detail=placement.entry, administrator_only=True)
     queue_target(target)
@@ -662,6 +659,7 @@ def sync_preview(request, pk):
     policies = list(policies_for(target))
     rows = evaluate_policies(policies)
     addition = checked_user = error = approval = email_recipient = None
+    email_requested = False
     policy_preview = None
     policy_id = request.POST.get("policy", request.POST.get("local_policy", request.GET.get("policy")))
     selected_policy = next((policy for policy in policies if str(policy.pk) == policy_id), None)
@@ -767,6 +765,7 @@ def sync_preview(request, pk):
                     if delivery.valid_recipient(credential.identity.email) and delivery.delivery_available():
                         email_recipient = credential.identity.email
                         plan["email_recipient"] = email_recipient
+                        email_requested = credential.identity.first_key_email_recipient == email_recipient
                     approval = signing.dumps(plan, salt=PROVISIONING_APPROVAL_SALT)
             except (DiscoveryError, ProvisioningCheckError) as exc:
                 error = str(exc)
@@ -774,7 +773,7 @@ def sync_preview(request, pk):
     return render(request, "infrastructure/sync_preview.html", {
         "target": target, "page": page, "show_users": show_users,
         "addition": addition, "checked_user": checked_user, "error": error, "approval": approval,
-        "email_recipient": email_recipient,
+        "email_recipient": email_recipient, "email_requested": email_requested,
         "policies": policies, "selected_policy": selected_policy, "policy_url": policy_url,
         "policy_preview": policy_preview, "policy_counts": policy_counts, "remote_batches": remote_batches,
         "removal_review": removal_review, "large_removal_approval": large_removal_approval,

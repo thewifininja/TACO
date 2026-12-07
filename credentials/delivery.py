@@ -82,6 +82,25 @@ def placement_recipient(placement):
     return credential, identity
 
 
+def queue_local_provisioning_email(placement, identity, operator, *, approved_recipient=None):
+    recipient = approved_recipient or identity.first_key_email_recipient
+    if identity.first_key_email_recipient:
+        identity.first_key_email_recipient = ""
+        identity.save(update_fields=["first_key_email_recipient"])
+    if not recipient or recipient != identity.email or not valid_recipient(recipient) or not delivery_available():
+        return False
+    if PskReplacementEmail.objects.filter(
+        local_key_id=placement.local_key_id, revision=placement.deployed_revision,
+        recipient=recipient, canceled_at__isnull=True,
+    ).exists():
+        return False
+    PskDelivery.objects.create(
+        placement=placement, revision=placement.deployed_revision, recipient=recipient, requested_by=operator,
+    )
+    record_activity(operator, "Wi-Fi delivery queued", placement.target.name, administrator_only=True)
+    return True
+
+
 def queue_first_deployments(policy, placements):
     if not policy.deliver_new_remote_keys or not policy.remote_group_id or not placements or not delivery_available():
         return

@@ -211,6 +211,69 @@ class SyncPreviewTests(TestCase):
                     send.assert_called_once()
                     self.assertEqual(send.call_args.args[3], [identity.email])
 
+    def test_user_creation_email_preference_queues_only_after_verified_first_deployment(self):
+        from contextlib import nullcontext
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from accounts.models import SmtpSettings
+        from credentials import delivery
+        from credentials.models import PskDelivery, PskDeliverySettings
+
+        staff = LocalGroup.objects.create(name="Staff")
+        policy = self.policy("Guest access", priority=10, vlan=210, local_group=staff)
+        policy.allow_create, policy.prefix = True, "Guest"
+        policy.save(update_fields=["allow_create", "prefix"])
+        SmtpSettings.objects.create(pk=1, host="smtp.example.test", sender="wifi@example.test")
+        PskDeliverySettings.objects.create(pk=1, enabled=True)
+        empty = {"profiles": [{"name": "Campus", "groups": []}]}
+
+        with TemporaryDirectory() as temporary:
+            key_file = Path(temporary, "key")
+            key_file.write_text("ab" * 32, encoding="ascii")
+            with (
+                self.settings(PSK_KEY_FILE=key_file),
+                patch("infrastructure.views.profile_request", return_value=empty) as discover,
+                patch("infrastructure.views.fortigate_access", return_value=nullcontext(("fixture", None))),
+                patch("infrastructure.views.create_group_with_key"),
+            ):
+                new = reverse("local_user_new")
+                self.assertContains(self.client.get(new), "Email the Wi-Fi key after its first FortiGate deployment")
+                values = {
+                    "username": "guest", "display_name": "Guest", "enabled": "on", "groups": [staff.pk],
+                    "psk_mode": "manual", "manual-key": "fixture-guest-passphrase", "email_first_key": "on",
+                    "email_first_key_control": "1",
+                }
+                self.assertContains(self.client.post(new, values), "Enter an email address")
+                self.assertEqual(self.client.post(new, {**values, "email": "guest@example.test"}).status_code, 302)
+                identity = LocalIdentity.objects.get(username="guest")
+                self.assertEqual(identity.first_key_email_recipient, identity.email)
+                self.assertFalse(PskDelivery.objects.exists())
+
+                review = self.client.post(self.url, {"identity": identity.pk})
+                self.assertContains(review, "The Wi-Fi key will be emailed")
+                plan = {"approval": review.context["approval"]}
+                self.assertContains(self.client.post(self.url, plan), "could not be confirmed")
+                self.assertFalse(PskDelivery.objects.exists())
+                identity.refresh_from_db()
+                self.assertEqual(identity.first_key_email_recipient, identity.email)
+
+                entry = key_entry_name(self.target.pk, identity.pk, identity.username)
+                confirmed = {"profiles": [{"name": "Campus", "groups": [{
+                    "name": "Guest-001", "vlan": 210, "key_count": 1, "key_names": [entry],
+                }]}]}
+                discover.side_effect = [empty, confirmed, confirmed]
+                self.assertRedirects(self.client.post(self.url, plan), f"{self.url}?view=users")
+                self.assertContains(self.client.post(self.url, plan), "already exists")
+                identity.refresh_from_db()
+                self.assertEqual(identity.first_key_email_recipient, "")
+                self.assertEqual(PskDelivery.objects.count(), 1)
+                with patch("accounts.smtp.send") as send:
+                    self.assertTrue(delivery.process_one())
+                    self.assertFalse(delivery.process_one())
+                self.assertEqual(send.call_args.args[3], [identity.email])
+
     def test_whole_policy_preview_accounts_for_capacity_and_existing_entries(self):
         from unittest.mock import patch
 

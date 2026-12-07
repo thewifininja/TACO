@@ -10,11 +10,12 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_safe
 
 from accounts.activity import record_activity
-from credentials import psk
+from credentials import delivery, psk
 from credentials.forms import (
     GeneratePskForm, KeyConstraintsForm, ManualKeySettingsForm, ManualPskForm, PskGenerationSettingsForm,
 )
 from credentials.models import LocalPsk, PskEvent
+from infrastructure.models import FortiGateKeyPlacement
 from infrastructure.preview_events import active_policies, queue_profiles
 from taco.views import require_operator
 
@@ -222,8 +223,15 @@ def local_user_edit(request, pk=None, *, psk_only=False):
             return context
     else:
         context = {}
+    email_delivery = request.user.is_superuser and delivery.delivery_available()
+    waiting_for_first_key = identity is None or not FortiGateKeyPlacement.objects.filter(
+        local_key__identity=identity, deployed_revision__isnull=False,
+    ).exists()
+    pending_email = bool(identity and identity.first_key_email_recipient)
+    can_request_email = request.user.is_superuser and (pending_email or email_delivery and waiting_for_first_key)
     form = LocalIdentityForm(
         request.POST if posted and action is None else None, instance=identity,
+        can_request_email=can_request_email, delivery_enabled=email_delivery,
     )
     mode = "none"
     if form.is_bound:

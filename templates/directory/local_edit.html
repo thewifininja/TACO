@@ -14,6 +14,12 @@
     <div>{{ form.display_name.label_tag }}{{ form.display_name }}{{ form.display_name.errors }}</div>
   </div>
   <div>{{ form.email.label_tag }}{{ form.email }}{{ form.email.errors }}</div>
+  {% if form.email_first_key %}
+  <div>
+    <input type="hidden" name="email_first_key_control" value="1">
+    <label class="check">{{ form.email_first_key }} {{ form.email_first_key.label }}</label>{{ form.email_first_key.errors }}
+  </div>
+  {% endif %}
   <div><label class="check">{{ form.enabled }} {{ form.enabled.label }}</label>{{ form.enabled.errors }}</div>
   <fieldset class="group-options user-membership">
     <legend>{{ form.groups.label }}</legend>

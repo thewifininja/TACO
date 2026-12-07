@@ -11,7 +11,9 @@
   {% if approval %}
   <form method="post" action="{{ preview_url }}?view=users" class="stack">
     {% csrf_token %}
-    {% if email_recipient %}
+    {% if email_requested %}
+      <p class="muted">The Wi-Fi key will be emailed to {{ email_recipient }} after FortiGate verifies it.</p>
+    {% elif email_recipient %}
       <div><label class="check"><input type="checkbox" name="email_key"> Email the Wi-Fi key after FortiGate verifies it</label>
       <p class="muted">Recipient {{ email_recipient }}</p></div>
     {% endif %}

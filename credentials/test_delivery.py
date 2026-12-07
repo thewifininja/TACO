@@ -153,6 +153,25 @@ class KeyDeliveryTests(TestCase):
         self.assertRedirects(self.client.post(url, {"approval": approval}), reverse("psk_delivery_settings"))
         self.verify_email("dummy@example.test")
 
+    def test_undeployed_local_user_can_opt_in_and_address_changes_clear_the_request(self):
+        identity = LocalIdentity.objects.create(username="dummy", display_name="Dummy Local", email="dummy@example.test")
+        url = reverse("local_user_edit", args=[identity.pk])
+        values = {"username": identity.username, "display_name": identity.display_name, "enabled": "on", "email": identity.email}
+        self.client.force_login(self.staff)
+        self.assertNotContains(self.client.get(url), "email_first_key")
+        self.assertRedirects(self.client.post(url, {**values, "email_first_key": "on"}), reverse("local_users"))
+        identity.refresh_from_db()
+        self.assertEqual(identity.first_key_email_recipient, "")
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(url), "Email the Wi-Fi key after its first FortiGate deployment")
+        self.assertRedirects(self.client.post(url, {**values, "email_first_key": "on"}), reverse("local_users"))
+        identity.refresh_from_db()
+        self.assertEqual(identity.first_key_email_recipient, identity.email)
+        self.client.force_login(self.staff)
+        self.assertRedirects(self.client.post(url, {**values, "email": "other@example.test"}), reverse("local_users"))
+        identity.refresh_from_db()
+        self.assertEqual(identity.first_key_email_recipient, "")
+
     def test_template_preview_uses_dummy_data_and_test_mail_uses_admin_recipients(self):
         self.client.force_login(self.admin)
         url = reverse("psk_delivery_settings")

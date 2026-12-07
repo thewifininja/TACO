@@ -161,6 +161,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Made verified manual applies refresh the Dashboard and added per-profile automatic replacement for managed keys. | The replacement option covers local edits and remote bulk regeneration, runs without a manual sync, and can be enabled separately from remote provisioning. Manual key delivery now distinguishes an invalid address from a key awaiting confirmed deployment. |
 | 2026-12-06 | Added a review action to proposed local key additions that create a group. | The Profile changes row now opens the existing signed confirmation, where the administrator reviews the live group and VLAN before applying. |
 | 2026-12-06 | Added opt-in email to the local key provisioning confirmation. | The signed add review binds the recipient. The approved email queues after confirmed FortiGate read-back and uses the same verified delivery worker as a manual send. |
+| 2026-12-06 | Added first-key email opt-in to the local user form. | Administrators can request email when creating a user or editing an undeployed user. The saved recipient is consumed on confirmed deployment, and changing the address requires a fresh opt-in. |
 
 ## Workstation development
 

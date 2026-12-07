@@ -118,6 +118,7 @@ class LocalIdentity(models.Model):
     username = models.CharField(max_length=150)
     display_name = models.CharField(max_length=255)
     email = models.EmailField(blank=True)
+    first_key_email_recipient = models.EmailField(blank=True, editable=False)
     enabled = models.BooleanField(default=True)
     groups = models.ManyToManyField(LocalGroup, related_name="identities", blank=True)
 
