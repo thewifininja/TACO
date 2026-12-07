@@ -132,11 +132,14 @@ class SyncPreviewTests(TestCase):
         from tempfile import TemporaryDirectory
         from unittest.mock import patch
 
-        from credentials import psk
-        from credentials.models import PskEvent
+        from accounts.models import SmtpSettings
+        from credentials import delivery, psk
+        from credentials.models import PskDelivery, PskDeliverySettings, PskEvent
 
         staff = LocalGroup.objects.create(name="Staff")
-        identity = LocalIdentity.objects.create(username="test-user", display_name="Test User")
+        identity = LocalIdentity.objects.create(username="test-user", display_name="Test User", email="guest@example.test")
+        SmtpSettings.objects.create(pk=1, host="smtp.example.test", sender="wifi@example.test")
+        PskDeliverySettings.objects.create(pk=1, enabled=True)
         identity.groups.add(staff)
         policy = self.policy("Lab access", priority=10, vlan=210, local_group=staff)
         policy.allow_create = True
@@ -186,15 +189,27 @@ class SyncPreviewTests(TestCase):
 
                 fresh = self.client.post(self.url, {"identity": identity.pk})
                 self.assertContains(fresh, "2 concurrent clients max · Key override")
+                self.assertContains(fresh, "Email the Wi-Fi key after FortiGate verifies it")
+                params = {"approval": fresh.context["approval"], "email_key": "on"}
+                LocalIdentity.objects.filter(pk=identity.pk).update(email="updated@example.test")
+                self.assertContains(self.client.post(self.url, params), "email address or delivery settings changed")
+                create.assert_not_called()
+                self.assertFalse(PskDelivery.objects.exists())
+                LocalIdentity.objects.filter(pk=identity.pk).update(email=identity.email)
                 discover.side_effect = [empty, expected, expected]
-                applied = self.client.post(self.url, {"approval": fresh.context["approval"]})
+                applied = self.client.post(self.url, params)
                 self.assertRedirects(applied, f"{self.url}?view=users")
                 create.assert_called_once()
                 self.assertEqual(create.call_args.args[-1], "changed-passphrase")
                 self.assertEqual(create.call_args.args[-2].max_key_clients, 2)
-                replay = self.client.post(self.url, {"approval": fresh.context["approval"]})
+                replay = self.client.post(self.url, params)
                 self.assertContains(replay, "already exists")
                 self.assertEqual(create.call_count, 1)
+                self.assertEqual(PskDelivery.objects.count(), 1)
+                with patch("accounts.smtp.send") as send:
+                    self.assertTrue(delivery.process_one())
+                    send.assert_called_once()
+                    self.assertEqual(send.call_args.args[3], [identity.email])
 
     def test_whole_policy_preview_accounts_for_capacity_and_existing_entries(self):
         from unittest.mock import patch

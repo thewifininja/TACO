@@ -19,7 +19,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from accounts.activity import record_activity
 from credentials import delivery, psk, remote_psk, replacement_email
-from credentials.models import KeyClientLimit, LocalPsk
+from credentials.models import KeyClientLimit, LocalPsk, PskDelivery, PskReplacementEmail
 from directory.models import DirectoryConnection, LocalIdentity, RemoteUserGroup
 from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
@@ -283,13 +283,14 @@ def approval_plan(target, row, addition, credential, user):
 
 @transaction.atomic
 @sensitive_variables("passphrase", "token")
-def apply_group_addition(target_id, signed_plan, user):
+def apply_group_addition(target_id, signed_plan, user, *, email_key=False):
     try:
         approved = signing.loads(signed_plan, salt=PROVISIONING_APPROVAL_SALT, max_age=600)
     except signing.BadSignature:
         raise ProvisioningCheckError("This proposal expired or is invalid. Check FortiGate again.") from None
     if approved["operator"] != str(user.pk) or approved["target"] != str(target_id):
         raise ProvisioningCheckError("This proposal belongs to another operator or target.")
+    approved_recipient = approved.pop("email_recipient", None)
     target = get_object_or_404(FortiGate.objects.select_for_update(), pk=target_id)
     identity = LocalIdentity.objects.select_for_update().filter(pk=approved["identity"], enabled=True).first()
     row = next((
@@ -301,6 +302,10 @@ def apply_group_addition(target_id, signed_plan, user):
     credential = LocalPsk.objects.defer("ciphertext").filter(identity=identity).first()
     if credential is None:
         raise ProvisioningCheckError("The local key changed. Check FortiGate again.")
+    if email_key and (
+        approved_recipient != identity.email or not delivery.valid_recipient(identity.email) or not delivery.delivery_available()
+    ):
+        raise ProvisioningCheckError("The email address or delivery settings changed. Review the key addition again.")
     inventory = profile_request(target, include_key_names=True)
     addition = plan_key_addition(target, row.winner, row.person, inventory, credential=credential)
     if not addition.create_group or approved != approval_plan(target, row, addition, credential, user):
@@ -334,8 +339,17 @@ def apply_group_addition(target_id, signed_plan, user):
         policy=row.winner, deployed_revision=credential.revision,
     )
     replacement_email.confirm([placement])
+    email_queued = False
+    if email_key and not PskReplacementEmail.objects.filter(
+        local_key=credential, revision=credential.revision, recipient=approved_recipient, canceled_at__isnull=True,
+    ).exists():
+        PskDelivery.objects.create(
+            placement=placement, revision=credential.revision, recipient=approved_recipient, requested_by=user,
+        )
+        record_activity(user, "Wi-Fi delivery queued", target.name, administrator_only=True)
+        email_queued = True
     queue_target(target)
-    return addition
+    return addition, email_queued
 
 
 @transaction.atomic
@@ -647,7 +661,7 @@ def sync_preview(request, pk):
 
     policies = list(policies_for(target))
     rows = evaluate_policies(policies)
-    addition = checked_user = error = approval = None
+    addition = checked_user = error = approval = email_recipient = None
     policy_preview = None
     policy_id = request.POST.get("policy", request.POST.get("local_policy", request.GET.get("policy")))
     selected_policy = next((policy for policy in policies if str(policy.pk) == policy_id), None)
@@ -691,12 +705,16 @@ def sync_preview(request, pk):
             return redirect(policy_url)
     elif request.method == "POST" and "approval" in request.POST:
         try:
-            applied = apply_group_addition(pk, request.POST["approval"], request.user)
+            applied, email_queued = apply_group_addition(
+                pk, request.POST["approval"], request.user, email_key=request.POST.get("email_key") == "on",
+            )
         except (DiscoveryError, ProvisioningCheckError, psk.PskError) as exc:
             error = str(exc)
             record_activity(request.user, "FortiGate provisioning attempt", target.name, administrator_only=True, status="failed")
         else:
             messages.success(request, f"Created {applied.group} and confirmed key entry {applied.entry} on FortiGate.")
+            if email_queued:
+                messages.success(request, "Wi-Fi key email queued.")
             return redirect(f"{preview_url}?view=users")
     elif not show_users and policies and (request.method == "GET" or policy_id is not None):
         if policy_id and selected_policy is None:
@@ -736,23 +754,27 @@ def sync_preview(request, pk):
         else:
             try:
                 inventory = profile_request(target, include_key_names=True)
-                credential = LocalPsk.objects.defer("ciphertext").filter(identity_id=checked_user.person.local_id).first()
+                credential = LocalPsk.objects.select_related("identity").defer("ciphertext").filter(
+                    identity_id=checked_user.person.local_id,
+                ).first()
                 if credential is None:
                     raise ProvisioningCheckError("The local key changed. Check FortiGate again.")
                 addition = plan_key_addition(
                     target, checked_user.winner, checked_user.person, inventory, credential=credential,
                 )
                 if addition.create_group:
-                    approval = signing.dumps(
-                        approval_plan(target, checked_user, addition, credential, request.user),
-                        salt=PROVISIONING_APPROVAL_SALT,
-                    )
+                    plan = approval_plan(target, checked_user, addition, credential, request.user)
+                    if delivery.valid_recipient(credential.identity.email) and delivery.delivery_available():
+                        email_recipient = credential.identity.email
+                        plan["email_recipient"] = email_recipient
+                    approval = signing.dumps(plan, salt=PROVISIONING_APPROVAL_SALT)
             except (DiscoveryError, ProvisioningCheckError) as exc:
                 error = str(exc)
     page = Paginator(rows, 50).get_page(request.GET.get("page"))
     return render(request, "infrastructure/sync_preview.html", {
         "target": target, "page": page, "show_users": show_users,
         "addition": addition, "checked_user": checked_user, "error": error, "approval": approval,
+        "email_recipient": email_recipient,
         "policies": policies, "selected_policy": selected_policy, "policy_url": policy_url,
         "policy_preview": policy_preview, "policy_counts": policy_counts, "remote_batches": remote_batches,
         "removal_review": removal_review, "large_removal_approval": large_removal_approval,

@@ -9,9 +9,13 @@
     <div><dt>Per-key client limit</dt><dd>{{ addition.client_limit_label }} · {% if addition.constraints_override %}Key override{% else %}Deployment policy{% endif %}</dd></div>
   </dl>
   {% if approval %}
-  <form method="post" action="{{ preview_url }}?view=users">
+  <form method="post" action="{{ preview_url }}?view=users" class="stack">
     {% csrf_token %}
-    <button class="button primary" name="approval" value="{{ approval }}">Apply one group and key</button>
+    {% if email_recipient %}
+      <div><label class="check"><input type="checkbox" name="email_key"> Email the Wi-Fi key after FortiGate verifies it</label>
+      <p class="muted">Recipient {{ email_recipient }}</p></div>
+    {% endif %}
+    <div><button class="button primary" name="approval" value="{{ approval }}">Apply one group and key</button></div>
   </form>
   {% else %}
   <p class="muted">This check can provision a key when it creates a new MPSK group.</p>
