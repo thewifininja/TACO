@@ -121,7 +121,10 @@ def request_mpsk_json(origin, vdom, token, ca_file, path, *, data=None, delete=F
                 if delete and response.status_code == 204:
                     return {"status": "success"}
                 if response.status_code not in ({200} if data is None else {200, 201}):
-                    raise DiscoveryError(f"FortiGate returned HTTP {response.status_code}. Check API permissions and VDOM.")
+                    error = f"FortiGate returned HTTP {response.status_code}."
+                    if response.status_code in {401, 403}:
+                        error += " Check API permissions and VDOM."
+                    raise DiscoveryError(error)
                 raw = bytearray()
                 for chunk in response.iter_content(chunk_size=65536):
                     raw.extend(chunk)

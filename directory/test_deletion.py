@@ -40,9 +40,9 @@ class DirectoryDeletionTests(TestCase):
     def approve(self, url):
         return self.client.post(url, {"approval": self.client.get(url).context["approval"]})
 
-    def placement(self, *, entry="local", **kwargs):
+    def placement(self, *, entry="local", group="Guest", **kwargs):
         return FortiGateKeyPlacement.objects.create(
-            target=self.target, origin=self.target.origin, vdom="root", profile="profile", group="Guest",
+            target=self.target, origin=self.target.origin, vdom="root", profile="profile", group=group,
             entry=entry, vlan=10, **kwargs,
         )
 
@@ -152,6 +152,51 @@ class DirectoryDeletionTests(TestCase):
             delete=True, skip_certificate_validation=False,
         )
         self.assertFalse(FortiGateKeyRetirement.objects.exists())
+
+    def queue_two_local_retirements(self):
+        second = LocalIdentity.objects.create(username="second", display_name="Second user")
+        key = LocalPsk.objects.create(identity=second, ciphertext=b"dummy")
+        self.placement(local_key=self.local_key)
+        self.placement(local_key=key, entry="second", group="Second")
+        url = reverse("directory_bulk_delete", args=["local-users"])
+        preview = self.client.post(url, {"records": [self.local.pk, second.pk]})
+        self.assertRedirects(self.client.post(url, {"approval": preview.context["approval"]}), reverse("local_users"))
+
+    def test_bulk_fallback_skips_entries_the_failed_script_already_removed(self):
+        self.queue_two_local_retirements()
+        second = {"name": "Second", "vlan": 10, "key_names": ["second", "neighbor"], "key_count": 2}
+        before = self.inventory(["local"])
+        before["profiles"][0]["groups"].append(second)
+        intermediate = {"profiles": [{"name": "profile", "groups": [second]}]}
+        after = {"profiles": [{"name": "profile", "groups": [{**second, "key_names": ["neighbor"], "key_count": 1}]}]}
+        with (
+            patch.object(retirement, "profile_request", side_effect=[before, intermediate, after]),
+            patch.object(retirement, "fortigate_access", return_value=nullcontext(("fixture", None))),
+            patch.object(retirement, "remove_keys_from_profile", side_effect=DiscoveryError("HTTP 500")),
+            patch.object(retirement, "delete_mpsk_key") as delete,
+        ):
+            self.assertTrue(retirement.process_one())
+        delete.assert_called_once_with(self.target.origin, "root", "fixture", None, "profile", "Second", "second",
+                                       skip_certificate_validation=False)
+        self.assertFalse(FortiGateKeyRetirement.objects.exists())
+        self.assertCountEqual(FortiGateKeyRemoval.objects.values_list("entry", flat=True), ["local", "second"])
+
+    def test_bulk_fallback_keeps_only_the_entry_fortigate_denied_in_review(self):
+        self.queue_two_local_retirements()
+        second = {"name": "Second", "vlan": 10, "key_names": ["second"], "key_count": 1}
+        before = self.inventory(["local"])
+        before["profiles"][0]["groups"].append(second)
+        with (
+            patch.object(retirement, "profile_request", side_effect=[before, before, self.inventory(["local"])]),
+            patch.object(retirement, "fortigate_access", return_value=nullcontext(("fixture", None))),
+            patch.object(retirement, "remove_keys_from_profile", side_effect=DiscoveryError("HTTP 500")),
+            patch.object(retirement, "delete_mpsk_key", side_effect=[DiscoveryError("HTTP 403"), None]) as delete,
+        ):
+            self.assertTrue(retirement.process_one())
+        self.assertEqual(delete.call_count, 2)
+        self.assertEqual(list(FortiGateKeyRemoval.objects.values_list("entry", flat=True)), ["second"])
+        failed = FortiGateKeyRetirement.objects.get()
+        self.assertEqual((failed.entry, failed.status, failed.error), ("local", "failed", "HTTP 403"))
 
     def test_source_deletion_removes_only_its_data(self):
         run = SyncRun.objects.create(source=self.source.source, status=SyncRun.Status.SUCCEEDED)

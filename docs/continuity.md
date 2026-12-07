@@ -164,6 +164,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Added first-key email opt-in to the local user form. | Administrators can request email when creating a user or editing an undeployed user. The saved recipient is consumed on confirmed deployment, and changing the address requires a fresh opt-in. |
 | 2026-12-06 | Added policy-scoped automatic provisioning for new local keys. | Verified that saving a new user creates an allowed FortiGate group, later additions reuse it, and an opted-in email queues after confirmed deployment. The worker leaves policies without the opt-in in manual approval. |
 | 2026-12-06 | Added bulk deletion to directory lists. | A signed review identifies selected users, groups, or named sources and their infrastructure impact. Confirmation queues tracked placement retirement through the existing worker. |
+| 2026-12-06 | Fixed bulk retirement when FortiGate rejects the removal script. | TACO reconciles any partial results, retries remaining approved entries individually, and records verified removals independently. Retried two already-approved lab retirements and confirmed the neighboring two-key group was intact. |
 
 ## Workstation development
 

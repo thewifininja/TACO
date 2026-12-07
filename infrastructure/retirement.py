@@ -71,23 +71,42 @@ def fail(jobs, error):
     )
 
 
+def remaining_entries(target, before, observed, entries):
+    live = {(group["name"], name) for group in profile_groups(target, observed) for name in group["key_names"]}
+    removed, remaining = [], []
+    for entry in entries:
+        destination = remaining if (entry["group"], entry["entry"]) in live else removed
+        destination.append(entry)
+    verify_removals(target, before, observed, removed, allow_pruned_empty_groups=True)
+    return remaining
+
+
 def remove_entries(target, before, entries):
     locations = [(entry["group"], entry["entry"]) for entry in entries]
     options = {"skip_certificate_validation": target.skip_certificate_validation}
+    errors = {}
     with fortigate_access(target) as (token, ca_path):
         try:
             remove_keys_from_profile(target.origin, target.vdom, token, ca_path, target.profile, locations, **options)
         except DiscoveryError as error:
-            if len(locations) != 1 or "HTTP 500" not in str(error):
+            if "HTTP 500" not in str(error):
                 raise
             observed = profile_request(target, include_key_names=True)
-            if profile_groups(target, observed) != profile_groups(target, before):
-                verify_removals(target, before, observed, entries, allow_pruned_empty_groups=True)
-                return
-            group, entry = locations[0]
-            delete_mpsk_key(target.origin, target.vdom, token, ca_path, target.profile, group, entry, **options)
+            remaining = remaining_entries(target, before, observed, entries)
+            if not remaining:
+                return {}
+            for item in remaining:
+                location = (item["group"], item["entry"])
+                try:
+                    delete_mpsk_key(target.origin, target.vdom, token, ca_path, target.profile, *location, **options)
+                except DiscoveryError as error:
+                    errors[location] = str(error)
     after = profile_request(target, include_key_names=True)
-    verify_removals(target, before, after, entries, allow_pruned_empty_groups=True)
+    remaining = remaining_entries(target, before, after, entries)
+    return {
+        (item["group"], item["entry"]): errors.get((item["group"], item["entry"]), "FortiGate still reports this key entry.")
+        for item in remaining
+    }
 
 
 @transaction.atomic
@@ -113,7 +132,11 @@ def process_one():
         for job, error in failed:
             fail([job], error)
         if entries:
-            remove_entries(deployed_target, before, entries)
+            remaining = remove_entries(deployed_target, before, entries)
+            for job in confirmed:
+                if error := remaining.get((job.group, job.entry)):
+                    fail([job], error)
+            confirmed = [job for job in confirmed if (job.group, job.entry) not in remaining]
     except (DiscoveryError, ProvisioningCheckError) as error:
         fail(jobs, str(error))
     else:
