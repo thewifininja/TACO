@@ -5,7 +5,7 @@ from accounts import backup_views, email_settings, operators, upgrade
 from accounts.setup import provision_administrator
 from credentials import delivery_views, regeneration_views
 from credentials.views import edit_remote_psk, reset_local_psk, reset_remote_psk, reveal_local_psk, reveal_remote_psk
-from directory import group_views, local_views
+from directory import bulk_delete_views, group_views, local_views
 from directory import views as directory
 from infrastructure import retirement_views, views as infrastructure
 from taco.activity import activity
@@ -13,6 +13,7 @@ from taco.dashboard import dashboard
 from taco.views import OperatorLogin, health
 
 urlpatterns = [
+    path("directory/bulk-delete/<slug:kind>/", bulk_delete_views.bulk_delete, name="directory_bulk_delete"),
     path("", directory.overview, name="directory"),
     path("dashboard/", dashboard, name="dashboard"),
     path("infrastructure/key-retirements/", retirement_views.retirements, name="fortigate_retirements"),

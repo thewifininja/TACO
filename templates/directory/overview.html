@@ -16,12 +16,20 @@
     <div class="actions">
       <span class="muted">{{ source_count }} source{{ source_count|pluralize }}</span>
       {% if has_filters or filters.errors %}<a class="button secondary" href="{{ overview_url }}">Clear filters</a>{% endif %}
+      {% if user.is_superuser and source_rows %}
+      <form id="source-selection" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'directory_bulk_delete' 'sources' %}">
+        {% csrf_token %}<button class="button secondary sync-destructive" type="submit">Delete selected</button>
+      </form>
+      {% endif %}
     </div>
   </div>
   {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Configured sources">
     <table class="inventory-table">
       <thead><tr>
+        {% if user.is_superuser %}<th scope="col" aria-label="Selection">
+          {% if source_rows %}<input type="checkbox" aria-label="Select all displayed named sources" data-select-all hidden>{% endif %}
+        </th>{% endif %}
         <th scope="col" aria-label="Source">{% include "components/column_filter.html" with heading="Source" field=filters.name %}</th>
         <th scope="col" aria-label="Provider">{% include "components/column_filter.html" with heading="Provider" field=filters.provider %}</th>
         <th scope="col" aria-label="Status">{% include "components/column_filter.html" with heading="Status" field=filters.status align_end=True %}</th>
@@ -32,6 +40,7 @@
       <tbody>
         {% if show_deployment %}
         <tr{% if request.GET.source == "builtin" %} class="inventory-selected"{% endif %}>
+          {% if user.is_superuser %}<td></td>{% endif %}
           <td><strong>{{ default_source_label }}</strong></td><td>Google Workspace</td>
           <td><span class="status succeeded">Enabled</span></td>
           <td>{% include "components/local_time.html" with at=deployment_last_success %}</td>
@@ -41,6 +50,7 @@
         {% endif %}
         {% for candidate, last_success in source_rows %}
         <tr{% if candidate.pk == connection.pk %} class="inventory-selected"{% endif %}>
+          {% if user.is_superuser %}<td><input type="checkbox" name="records" value="{{ candidate.pk }}" form="source-selection" data-select-row aria-label="Select {{ candidate.name }}"></td>{% endif %}
           <td><strong>{{ candidate.name }}</strong></td>
           <td>{{ candidate.get_provider_display }}</td>
           <td>{% if candidate.enabled %}<span class="status succeeded">Enabled</span>{% else %}<span class="status neutral">Disabled</span>{% endif %}</td>
@@ -56,7 +66,7 @@
           </div></td>
         </tr>
         {% empty %}
-          {% if not show_deployment %}<tr><td colspan="6" class="table-empty muted">{% if has_filters %}No remote sources match these filters.{% else %}No remote sources configured.{% endif %}</td></tr>{% endif %}
+          {% if not show_deployment %}<tr><td colspan="{% if user.is_superuser %}7{% else %}6{% endif %}" class="table-empty muted">{% if has_filters %}No remote sources match these filters.{% else %}No remote sources configured.{% endif %}</td></tr>{% endif %}
         {% endfor %}
       </tbody>
     </table>
@@ -129,5 +139,6 @@
 </section>
 {% endif %}
 {% include "components/list_script.html" %}
+{% if user.is_superuser and source_rows %}<script src="{% static 'local-users.js' %}" defer></script>{% endif %}
 {% if source_count or selected_source %}<script src="{% static 'local-time.js' %}" defer></script>{% endif %}
 {% endblock %}

@@ -22,11 +22,14 @@
                 title="Generate for all active users in {% if connection %}this source{% else %}configured Google sources{% endif %}, across all pages">Generate missing PSKs</button>
       </form>
       {% endif %}
-      {% if show_keys and user.is_superuser %}
-      <form id="remote-key-selection" data-bulk-selection method="post" action="{% url 'preview_remote_regeneration' %}">
+      {% if rows and user.is_superuser %}
+      <form id="remote-key-selection" class="actions" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'directory_bulk_delete' 'remote-users' %}">
         {% csrf_token %}
-        <button class="button secondary" type="submit">Preview regeneration</button>
+        {% if show_keys %}<button class="button secondary" type="submit" formaction="{% url 'preview_remote_regeneration' %}">Preview regeneration</button>{% endif %}
+        <button class="button secondary sync-destructive" type="submit">Delete selected</button>
       </form>
+      {% endif %}
+      {% if show_keys and user.is_superuser %}
       {% if page.has_other_pages %}
       <form method="post" action="{% querystring %}">
         {% csrf_token %}
@@ -41,8 +44,8 @@
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Synced users">
     <table class="remote-users-table">
       <thead><tr>
-        {% if show_keys and user.is_superuser %}<th scope="col" aria-label="Selection">
-          <input type="checkbox" aria-label="Select all displayed users with keys" data-select-all hidden>
+        {% if user.is_superuser %}<th scope="col" aria-label="Selection">
+          {% if rows %}<input type="checkbox" aria-label="Select all displayed users" data-select-all hidden>{% endif %}
         </th>{% endif %}
         <th scope="col" aria-label="User">{% include "components/column_filter.html" with heading="User" field=filters.user %}</th>
         <th scope="col" aria-label="Source">{% include "components/column_filter.html" with heading="Source" field=filters.source %}</th>
@@ -55,11 +58,9 @@
       <tbody>
       {% for identity, source_name in rows %}
         <tr>
-          {% if show_keys and user.is_superuser %}<td>
-            {% if identity.can_edit_key and identity.remote_key_id %}
-            <input type="checkbox" name="keys" value="{{ identity.remote_key_id }}" form="remote-key-selection"
-                   data-select-row aria-label="Select key for {{ identity.display_name }} ({{ identity.email }})">
-            {% endif %}
+          {% if user.is_superuser %}<td>
+            <input type="checkbox" name="records" value="{{ identity.pk }}" form="remote-key-selection"
+                   data-select-row aria-label="Select {{ identity.display_name }} from {{ source_name }}">
           </td>{% endif %}
           <td><strong>{{ identity.display_name }}</strong><div class="muted">{{ identity.email }}</div></td>
           <td>{{ source_name }}</td>
@@ -94,7 +95,7 @@
           </td>{% endif %}
         </tr>
       {% empty %}
-        <tr><td colspan="{% if show_keys and user.is_superuser %}8{% elif show_keys or user.is_superuser %}6{% else %}5{% endif %}" class="table-empty muted">{% if has_filters %}No synced users match these filters.{% else %}No users from the selected sources have been synced yet.{% endif %}</td></tr>
+        <tr><td colspan="{% if show_keys and user.is_superuser %}8{% elif user.is_superuser %}7{% elif show_keys %}6{% else %}5{% endif %}" class="table-empty muted">{% if has_filters %}No synced users match these filters.{% else %}No users from the selected sources have been synced yet.{% endif %}</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -102,6 +103,6 @@
   {% include "components/pagination.html" %}
 </section>
 {% include "components/list_script.html" %}
-{% if show_keys and user.is_superuser %}<script src="{% static 'local-users.js' %}" defer></script>{% endif %}
+{% if rows and user.is_superuser %}<script src="{% static 'local-users.js' %}" defer></script>{% endif %}
 {% if show_keys and can_reveal_key %}<script src="{% static 'inline-psk.js' %}" defer></script>{% endif %}
 {% endblock %}

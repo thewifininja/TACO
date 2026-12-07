@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}User Groups · TACO{% endblock %}
 {% block content %}
 <header class="page-heading">
@@ -9,12 +10,22 @@
   {% url 'user_groups' as list_url %}
   <div class="section-heading operator-list-toolbar">
     {% include "components/list_search.html" with search_url=list_url search_field=filters.search %}
-    {% if has_filters or filters.errors %}<a class="button secondary" href="{{ list_url }}">Clear filters</a>{% endif %}
+    <div class="actions">
+      {% if has_filters or filters.errors %}<a class="button secondary" href="{{ list_url }}">Clear filters</a>{% endif %}
+      {% if user.is_superuser and local_groups or user.is_superuser and remote_groups %}
+      <form id="group-selection" data-bulk-selection data-selection-csv="selected_ids" method="post" action="{% url 'directory_bulk_delete' 'groups' %}">
+        {% csrf_token %}<button class="button secondary sync-destructive" type="submit">Delete selected</button>
+      </form>
+      {% endif %}
+    </div>
   </div>
   {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="User Groups">
     <table>
       <thead><tr>
+        {% if user.is_superuser %}<th scope="col" aria-label="Selection">
+          {% if local_groups or remote_groups %}<input type="checkbox" aria-label="Select all displayed groups" data-select-all hidden>{% endif %}
+        </th>{% endif %}
         <th scope="col" aria-label="Group">{% include "components/column_filter.html" with heading="Group" field=filters.name %}</th>
         <th scope="col" aria-label="Type">{% include "components/column_filter.html" with heading="Type" field=filters.kind %}</th>
         <th scope="col" aria-label="Source">{% include "components/column_filter.html" with heading="Source" field=filters.source_name %}</th>
@@ -24,24 +35,28 @@
       <tbody>
       {% for group in local_groups %}
         <tr>
+          {% if user.is_superuser %}<td><input type="checkbox" name="records" value="local:{{ group.pk }}" form="group-selection" data-select-row aria-label="Select local group {{ group.name }}"></td>{% endif %}
           <td><strong>{{ group.name }}</strong></td><td>Local</td><td>—</td><td>{{ group.member_count }} · Manual</td>
           <td>{% url 'local_group_edit' group.pk as edit_url %}
             {% include "components/edit_link.html" with edit_label="Edit "|add:group.name %}</td>
         </tr>
       {% endfor %}
       {% for group in remote_groups %}
-        <tr><td><strong>{{ group.name }}</strong></td><td>Remote</td><td>{{ group.connection.name }} · {{ group.connection.get_provider_display }}</td><td>{% if group.rule %}{{ group.member_count }} applied{% else %}Mapping not configured{% endif %}</td>
+        <tr>
+          {% if user.is_superuser %}<td><input type="checkbox" name="records" value="remote:{{ group.pk }}" form="group-selection" data-select-row aria-label="Select remote group {{ group.name }}"></td>{% endif %}
+          <td><strong>{{ group.name }}</strong></td><td>Remote</td><td>{{ group.connection.name }} · {{ group.connection.get_provider_display }}</td><td>{% if group.rule %}{{ group.member_count }} applied{% else %}Mapping not configured{% endif %}</td>
           <td>
             {% url 'remote_group_edit' group.pk as edit_url %}
             {% include "components/edit_link.html" with edit_label="Edit "|add:group.name %}
           </td></tr>
       {% endfor %}
       {% if not local_groups and not remote_groups %}
-        <tr><td colspan="5" class="muted">{% if has_filters %}No user groups match these filters.{% else %}No user groups yet.{% endif %}</td></tr>
+        <tr><td colspan="{% if user.is_superuser %}6{% else %}5{% endif %}" class="muted">{% if has_filters %}No user groups match these filters.{% else %}No user groups yet.{% endif %}</td></tr>
       {% endif %}
       </tbody>
     </table>
   </div>
 </section>
 {% include "components/list_script.html" %}
+{% if user.is_superuser %}<script src="{% static 'local-users.js' %}" defer></script>{% endif %}
 {% endblock %}

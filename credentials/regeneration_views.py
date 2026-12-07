@@ -1,4 +1,6 @@
+from collections import defaultdict
 from datetime import UTC
+from uuid import UUID
 
 from django import forms
 from django.contrib import messages
@@ -15,10 +17,11 @@ from django.views.decorators.http import require_http_methods, require_POST, req
 
 from accounts.operators import require_administrator
 from directory import local_bulk
+from directory.models import Identity
 
 from . import delivery, regeneration
 from .forms import CHARACTER_SETS, SEPARATORS, PskGenerationSettingsForm
-from .models import PskDelivery, PskRegeneration
+from .models import PskDelivery, PskRegeneration, RemotePsk
 
 
 class ApprovalForm(forms.Form):
@@ -57,6 +60,28 @@ class ApprovalForm(forms.Form):
         return data
 
 
+def selected_remote_keys(data):
+    field = forms.IntegerField(min_value=1, max_value=2**63 - 1)
+    csv = data.get("selected_ids")
+    if not csv and "records" not in data:
+        return {field.clean(key) for key in data.getlist("keys")}
+    ids = {field.clean(value) for value in (csv.split(",") if csv else data.getlist("records"))}
+    identities = Identity.objects.managed().filter(pk__in=ids, suspended=False)
+    sources = defaultdict(set)
+    for source, external_id in identities.values_list("run__source", "external_id"):
+        try:
+            sources[UUID(hex=source)].add(external_id)
+        except ValueError:
+            continue
+    conditions = Q()
+    for source, external_ids in sources.items():
+        conditions |= Q(connection_id=source, external_id__in=external_ids)
+    keys = set(RemotePsk.objects.filter(conditions).values_list("pk", flat=True)) if sources else set()
+    if len(keys) != len(ids):
+        raise regeneration.RegenerationError("Select current remote users with existing keys for regeneration.")
+    return keys
+
+
 @login_required
 @never_cache
 @require_POST
@@ -89,8 +114,7 @@ def preview(request, kind):
             return redirect(return_to)
     else:
         try:
-            field = forms.IntegerField(min_value=1, max_value=2**63 - 1)
-            keys = {field.clean(key) for key in request.POST.getlist("keys")}
+            keys = selected_remote_keys(request.POST)
             job = regeneration.create_remote_preview(request.user, keys)
         except (forms.ValidationError, regeneration.RegenerationError) as error:
             message = str(error) if isinstance(error, regeneration.RegenerationError) else "Select valid remote users."

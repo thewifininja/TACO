@@ -49,7 +49,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 1. **Source- and target-scoped operators.** Limit operator permissions to selected directory sources or FortiGates.
 2. **Broader change approvals.** Extend approval thresholds to other large changes, such as key replacements and VLAN moves.
 3. **Activity retention.** Make retention configurable for operator and infrastructure history.
-4. **Directory support.** Add Microsoft Entra ID and nested group membership.
+4. **Directory support.** Add Microsoft Entra ID through Microsoft Graph, on-premises Active Directory through secure LDAP, and Jamf RapidIdentity after confirming its directory API and access requirements. Support nested group membership. Use the existing source-scoped snapshot contract for each connector.
 5. **Live rollout.** Measure a large live directory import, review existing FortiGate policies and capacity before opting profiles into automation, and verify the delivery path with real recipients. The 125,000-user, 10-profile benchmark used synthetic data.
 6. **Guest Wi-Fi desk.** Give reception or school front-office staff access to specific local groups. Let administrators grant guest creation, key reveal, delivery, reset, and retirement separately. Explore default expiration, network access limits, and a simple check-in screen. Enforce group boundaries on the server and record guest access changes in Activity.
 
@@ -163,6 +163,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Added opt-in email to the local key provisioning confirmation. | The signed add review binds the recipient. The approved email queues after confirmed FortiGate read-back and uses the same verified delivery worker as a manual send. |
 | 2026-12-06 | Added first-key email opt-in to the local user form. | Administrators can request email when creating a user or editing an undeployed user. The saved recipient is consumed on confirmed deployment, and changing the address requires a fresh opt-in. |
 | 2026-12-06 | Added policy-scoped automatic provisioning for new local keys. | Verified that saving a new user creates an allowed FortiGate group, later additions reuse it, and an opted-in email queues after confirmed deployment. The worker leaves policies without the opt-in in manual approval. |
+| 2026-12-06 | Added bulk deletion to directory lists. | A signed review identifies selected users, groups, or named sources and their infrastructure impact. Confirmation queues tracked placement retirement through the existing worker. |
 
 ## Workstation development
 

@@ -10,6 +10,12 @@
     <ul class="notice" role="alert">{% for issue in issues %}<li>{{ issue }}</li>{% endfor %}</ul>
   {% endif %}
   <p>{{ description }}</p>
+  {% if selected_names %}
+  <details class="policy-advanced" open>
+    <summary>Selected records</summary>
+    <ul class="policy-advanced-content">{% for item in selected_names %}<li>{{ item }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
   {% if policy_count %}<p>{{ policy_count }} linked deployment polic{{ policy_count|pluralize:"y,ies" }} will also be deleted.</p>{% endif %}
   {% if placement_count %}
   <div>

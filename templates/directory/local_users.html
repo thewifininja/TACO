@@ -23,6 +23,7 @@
         <button class="button secondary" name="action" value="review">Bulk edit</button>
         {% if user.is_superuser %}
         <button class="button secondary" type="submit" formaction="{% url 'preview_local_regeneration' %}">Preview regeneration</button>
+        <button class="button secondary sync-destructive" type="submit" formaction="{% url 'directory_bulk_delete' 'local-users' %}">Delete selected</button>
         {% endif %}
       </form>
       {% endif %}
