@@ -36,7 +36,14 @@ jobs:
       - name: Test the application on PostgreSQL
         run: |
           docker compose exec -T db psql -U postgres -d taco -c 'ALTER ROLE taco CREATEDB'
-          docker compose exec -T -e TACO_ALLOWED_HOSTS=testserver -e TACO_TEST_POSTGRES=1 web python manage.py test --settings=taco.test_settings
+          docker build -t taco:ci-tests - <<'DOCKERFILE'
+          FROM taco:local
+          USER root
+          RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+          USER 10001:10001
+          DOCKERFILE
+          TACO_IMAGE=taco:ci-tests docker compose run -T --rm --no-deps \
+            -e TACO_ALLOWED_HOSTS=testserver -e TACO_TEST_POSTGRES=1 web python manage.py test --settings=taco.test_settings
           docker compose exec -T web python manage.py makemigrations --check --dry-run
       - name: Verify the separate worker
         run: |
