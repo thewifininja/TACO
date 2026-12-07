@@ -19,6 +19,7 @@ from .models import PskDelivery, PskDeliverySettings, PskReplacementEmail, Remot
 
 
 CLAIM_TIMEOUT = timedelta(minutes=5)
+ACTIVE_OR_SENT = (PskDelivery.Status.QUEUED, PskDelivery.Status.SENDING, PskDelivery.Status.SENT)
 
 
 def get_config():
@@ -94,11 +95,17 @@ def queue_local_provisioning_email(placement, identity, operator, *, approved_re
         recipient=recipient, canceled_at__isnull=True,
     ).exists():
         return False
-    PskDelivery.objects.create(
-        placement=placement, revision=placement.deployed_revision, recipient=recipient, requested_by=operator,
-    )
-    record_activity(operator, "Wi-Fi delivery queued", placement.target.name, administrator_only=True)
-    return True
+    if PskDelivery.objects.filter(
+        placement__local_key_id=placement.local_key_id, revision=placement.deployed_revision,
+        recipient=recipient, status__in=ACTIVE_OR_SENT,
+    ).exists():
+        return False
+    _, created = PskDelivery.objects.get_or_create(first_local_key_id=placement.local_key_id, defaults={
+        "placement": placement, "revision": placement.deployed_revision, "recipient": recipient, "requested_by": operator,
+    })
+    if created:
+        record_activity(operator, "Wi-Fi delivery queued", placement.target.name, administrator_only=True)
+    return created
 
 
 def queue_first_deployments(policy, placements):
@@ -119,6 +126,10 @@ def queue_first_deployments(policy, placements):
     addresses = dict(snapshot.identities.filter(
         external_id__in=key_ids.values(), suspended=False,
     ).values_list("external_id", "email"))
+    previously_queued = set(PskDelivery.objects.filter(
+        placement__remote_key_id__in=key_ids, revision=F("placement__remote_key__revision"),
+        status__in=ACTIVE_OR_SENT,
+    ).values_list("placement__remote_key_id", "recipient"))
     queued = [
         PskDelivery(
             placement=placement, first_remote_key_id=placement.remote_key_id,
@@ -126,6 +137,7 @@ def queue_first_deployments(policy, placements):
         )
         for placement in placements
         if valid_recipient(addresses.get(key_ids.get(placement.remote_key_id)))
+        and (placement.remote_key_id, addresses[key_ids[placement.remote_key_id]]) not in previously_queued
     ]
     PskDelivery.objects.bulk_create(queued, ignore_conflicts=True, batch_size=1000)
 

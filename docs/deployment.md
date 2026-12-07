@@ -187,6 +187,8 @@ To send one key, open a local or remote user's key editor and choose **Send Wi-F
 
 For a local account, enable **Email the Wi-Fi key after its first FortiGate deployment** on the user form. The option is also available when editing a user who has no verified placement. TACO queues the email after verifying deployment and uses the saved address. Automatic first-time email for remote keys is configured per deployment policy. A delivered passphrase remains in the recipient’s mailbox and has the same lifetime as the deployed Wi-Fi key. Replace the deployed key to invalidate a passphrase already emailed.
 
+First-time delivery is tracked per key across infrastructure definitions. A separate profile using the same key does not send a second onboarding email. Use **Send Wi-Fi key** for a deliberate resend. For opted-in bulk replacements, TACO waits for the current revision at the placements recorded when the regeneration runs.
+
 When upgrading from the retrieval-link implementation, review and re-enable delivery in Settings. The migration preserves the subject and custom plain-text wording, replaces the link placeholder with the passphrase placeholder, and cancels old pending emails. Review any custom retrieval instructions before resending. Previously issued retrieval links stop working after the upgrade.
 
 The Compose mail worker handles delivery and removal alerts separately from provider sync and FortiGate operations. If SMTP delivery fails or its outcome is uncertain, review the relay and queue an explicit resend.

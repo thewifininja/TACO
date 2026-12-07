@@ -161,6 +161,7 @@ class PskDelivery(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     placement = models.ForeignKey("infrastructure.FortiGateKeyPlacement", null=True, on_delete=models.SET_NULL)
+    first_local_key = models.OneToOneField(LocalPsk, null=True, on_delete=models.SET_NULL)
     first_remote_key = models.OneToOneField(RemotePsk, null=True, on_delete=models.SET_NULL)
     revision = models.PositiveIntegerField()
     recipient = models.EmailField()

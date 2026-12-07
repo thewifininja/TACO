@@ -92,6 +92,52 @@ class KeyDeliveryTests(TestCase):
         self.assertEqual(PskDelivery.objects.get().status, PskDelivery.Status.SENT)
         self.assertEqual(self.client.get("/wifi-key/").status_code, 404)
 
+    def test_remote_onboarding_skips_revision_already_delivered_from_another_profile(self):
+        other = FortiGate.objects.create(name="Other gate", origin="https://other.example.test", profile="Another profile")
+        other_placement = FortiGateKeyPlacement.objects.create(
+            **scope(other), remote_key=self.key, group="Guest", entry="dummy-alex", vlan=217,
+            deployed_revision=self.key.revision,
+        )
+        PskDelivery.objects.create(placement=other_placement, revision=self.key.revision,
+                                   recipient="alex@example.test", status=PskDelivery.Status.SENT)
+        delivery.queue_first_deployments(self.policy, [self.placement])
+        self.assertEqual(PskDelivery.objects.count(), 1)
+
+    def test_local_onboarding_queues_once_even_after_a_new_verified_placement(self):
+        group = LocalGroup.objects.create(name="Local guests")
+        identity = LocalIdentity.objects.create(
+            username="guest", display_name="Guest", email="guest@example.test",
+            first_key_email_recipient="guest@example.test",
+        )
+        identity.groups.add(group)
+        psk.save(identity.pk, self.admin, self.key_value, PskEvent.Action.MANUAL, 0)
+        key = LocalPsk.objects.get(identity=identity)
+        other = FortiGate.objects.create(name="Second gate", origin="https://second.example.test", profile="Guest profile")
+        placements = []
+        for target in [self.target, other]:
+            policy = DeploymentPolicy.objects.create(
+                **scope(target), name="Local policy", local_group=group, vlan=217,
+                group_limit=50, max_profile_groups=10, max_profile_keys=500,
+            )
+            placements.append(FortiGateKeyPlacement.objects.create(
+                **scope(target), policy=policy, local_key=key, group="Guest", entry="local-guest",
+                vlan=217, deployed_revision=key.revision,
+            ))
+        self.assertTrue(delivery.queue_local_provisioning_email(placements[0], identity, self.admin))
+        self.assertFalse(delivery.queue_local_provisioning_email(
+            placements[1], identity, self.admin, approved_recipient=identity.email,
+        ))
+        with patch("accounts.smtp.send") as send:
+            self.assertTrue(delivery.process_one())
+            send.assert_called_once()
+        placements[0].delete()
+        self.assertFalse(delivery.queue_local_provisioning_email(
+            placements[1], identity, self.admin, approved_recipient=identity.email,
+        ))
+        job = PskDelivery.objects.get()
+        self.assertEqual(job.first_local_key, key)
+        self.assertEqual(job.status, PskDelivery.Status.SENT)
+
     def test_stale_revision_cancels_delivery_before_decryption(self):
         delivery.queue_first_deployments(self.policy, [self.placement])
         RemotePsk.objects.filter(pk=self.key.pk).update(revision=3)
