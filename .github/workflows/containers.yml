@@ -54,22 +54,45 @@ jobs:
         run: |
           docker compose exec -T db createdb -U postgres -O taco taco_ci_backup
           docker compose exec -T db createdb -U postgres -O taco taco_ci_restored
-          docker compose exec -T -e POSTGRES_DB=taco_ci_backup web python manage.py migrate --noinput
-          docker compose exec -T -e POSTGRES_DB=taco_ci_backup web python manage.py migrate infrastructure 0017 --noinput
           docker compose exec -T -e POSTGRES_DB=taco_ci_backup web python manage.py shell -c '
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from django.db import connection
+          from django.db.migrations.executor import MigrationExecutor
           from credentials import psk
-          from credentials.models import PskEvent
-          from directory.models import LocalIdentity
-          identity = LocalIdentity.objects.create(username="backup-fixture", display_name="Backup Fixture")
-          psk.save(identity.pk, None, "Dummy recovery key 234!", PskEvent.Action.MANUAL, 0)'
+
+          executor = MigrationExecutor(connection)
+          # Build the v0.1.0-rc.1 schema before loading fixtures and upgrading.
+          previous = {
+              "accounts": "0005_smtpsettings",
+              "credentials": "0009_remove_pskdelivery_credentials_status_082b9c_idx_and_more",
+              "directory": "0009_directoryconnection_compact_old_snapshots_and_more",
+              "infrastructure": "0018_deploymentpolicy_deliver_new_remote_keys",
+          }
+          targets = [(app, previous.get(app, name)) for app, name in executor.loader.graph.leaf_nodes()]
+          executor.migrate(targets)
+          models = executor.loader.project_state(targets).apps
+          identity = models.get_model("directory", "LocalIdentity").objects.create(
+              username="backup-fixture", display_name="Backup Fixture",
+          )
+          key = psk.load_key()
+          models.get_model("credentials", "LocalPsk").objects.create(
+              identity_id=identity.pk, key_fingerprint=psk.current_key_fingerprint(key),
+              ciphertext=psk.encrypt_local(AESGCM(key), identity.pk, "Dummy recovery key 234!"),
+          )
+          models.get_model("credentials", "PskDeliverySettings").objects.create(
+              pk=1, enabled=True, subject="Guest Wi-Fi", body="Welcome, ${name}. Your key is ${link}.",
+          )'
           docker compose exec -T db pg_dump -U postgres -Fc taco_ci_backup |
             docker compose exec -T db pg_restore -U postgres --exit-on-error --dbname=taco_ci_restored
           docker compose exec -T -e POSTGRES_DB=taco_ci_restored web python manage.py migrate --noinput
           docker compose exec -T -e POSTGRES_DB=taco_ci_restored web python manage.py shell -c '
           from credentials import psk
-          from credentials.models import LocalPsk
+          from credentials.models import LocalPsk, PskDeliverySettings
           key = LocalPsk.objects.get(identity__username="backup-fixture")
-          assert psk.decrypt_local(key) == "Dummy recovery key 234!"'
+          assert psk.decrypt_local(key) == "Dummy recovery key 234!"
+          delivery = PskDeliverySettings.objects.get(pk=1)
+          assert delivery.subject == "Guest Wi-Fi" and not delivery.enabled
+          assert delivery.body == "Welcome, ${name}. Your key is ${key}."'
       - name: Restart with the original deployment state
         run: |
           docker compose stop

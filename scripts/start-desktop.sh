@@ -2,7 +2,7 @@
 set -eu
 umask 077
 
-release=v0.1.0-rc.1
+release=v0.1.0
 image="ghcr.io/thewifininja/taco:$release"
 project="${TACO_DESKTOP_PROJECT:-taco-desktop}"
 install_dir="${TACO_DESKTOP_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/taco-desktop}"
@@ -13,10 +13,6 @@ if ! docker info >/dev/null 2>&1; then
     exit 1
 fi
 docker compose version >/dev/null
-
-case "$(docker info --format '{{.Architecture}}')" in
-    arm64|aarch64) export DOCKER_DEFAULT_PLATFORM="${DOCKER_DEFAULT_PLATFORM:-linux/amd64}" ;;
-esac
 
 mkdir -p "$install_dir"
 cd "$install_dir"

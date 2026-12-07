@@ -17,12 +17,12 @@
 
 Use a Linux host with Docker Engine, the Docker Compose plugin, Git, OpenSSL, and curl. Make sure the host has persistent storage for PostgreSQL and access to GitHub Container Registry. The bundled stack runs PostgreSQL 17. Before connecting live integrations, confirm that the host can reach your directory provider, the FortiGate management addresses, and your SMTP relay.
 
-This example uses the published Phase 1 release candidate. Use the same tag for the deployment files and the container image. [TACO v0.1.0-rc.1](https://github.com/thewifininja/TACO/tree/v0.1.0-rc.1)
+This example uses the versioned TACO release. Use the same tag for the deployment files and the container image. [TACO v0.1.0](https://github.com/thewifininja/TACO/releases/tag/v0.1.0)
 
 ```sh
-git clone --depth 1 --branch v0.1.0-rc.1 https://github.com/thewifininja/TACO.git taco
+git clone --depth 1 --branch v0.1.0 https://github.com/thewifininja/TACO.git taco
 cd taco
-sed 's|^TACO_IMAGE=.*|TACO_IMAGE=ghcr.io/thewifininja/taco:v0.1.0-rc.1|' .env.example > .env
+sed 's|^TACO_IMAGE=.*|TACO_IMAGE=ghcr.io/thewifininja/taco:v0.1.0|' .env.example > .env
 ./scripts/init-secrets.sh
 docker compose config --quiet
 docker compose pull db web
@@ -35,7 +35,7 @@ For a private image, sign in to `ghcr.io` with package-read access before pullin
 
 Open [TACO on localhost](https://localhost:8000) on the deployment host and trust the generated `secrets/tls.crt` certificate before entering credentials. Create the first administrator while the app uses direct HTTPS and the default loopback binding. Successful setup signs you in and closes the bootstrap screen permanently for that database.
 
-In **Remote User Sources**, select the sample source and run **Sync directory**. **View synced users** should show five sample identities. Keep the live integrations in preview mode while you verify setup.
+A fresh installation has no imported users. To try sample data, choose **Remote User Sources → Open sample source → Sync directory**. **View synced users** then shows five sample identities. Keep live integrations in preview mode while you verify setup.
 
 ## Install from Docker Desktop
 
@@ -56,7 +56,7 @@ Get the installer link for each version from the summary of its successful [Dock
 Start Docker Desktop. From a TACO checkout, run the launcher with `sh scripts/start-desktop.sh`. For a standalone installation, download the launcher and run it in a shell with curl and OpenSSL.
 
 ```sh
-curl -fsSLo start-desktop.sh https://raw.githubusercontent.com/thewifininja/TACO/refs/heads/codex/fortigate-key-ownership/scripts/start-desktop.sh
+curl -fsSLo start-desktop.sh https://raw.githubusercontent.com/thewifininja/TACO/v0.1.0/scripts/start-desktop.sh
 sh start-desktop.sh
 ```
 
@@ -64,7 +64,7 @@ Open [TACO on port 8001](https://localhost:8001) from the Docker Desktop host. T
 
 The installer creates and mounts the `taco-desktop_postgres` volume for you. The database survives reboot and container recreation. Keep that volume and the setup folder, which defaults to `~/.local/share/taco-desktop` or `$XDG_DATA_HOME/taco-desktop` if set. The folder contains the keys TACO needs to read the database. Removing the volume erases the database.
 
-This sandbox uses the published `linux/amd64` image. On ARM hosts, the launcher selects the AMD64 image for Docker Desktop to emulate. For an alternate setup folder or initial port, set `TACO_DESKTOP_DIR` or `TACO_DESKTOP_PORT` before launch. If you already installed the `taco-desktop` project using Compose, point `TACO_DESKTOP_DIR` to the original folder so the named volume is reopened with its existing keys.
+The sandbox uses the versioned multi-architecture image. Docker selects the native AMD64 or ARM64 platform. For an alternate setup folder or initial port, set `TACO_DESKTOP_DIR` or `TACO_DESKTOP_PORT` before launch. If you already installed the `taco-desktop` project using Compose, point `TACO_DESKTOP_DIR` to the original folder so the named volume is reopened with its existing keys.
 
 For code changes, use the [source build workflow](#build-from-source-for-development).
 
@@ -554,7 +554,7 @@ To mirror the original single-architecture release candidate manually, log in to
 
 ```sh
 docker login --username thewifininja
-docker pull ghcr.io/thewifininja/taco:v0.1.0-rc.1
-docker tag ghcr.io/thewifininja/taco:v0.1.0-rc.1 thewifininja/taco:v0.1.0-rc.1
-docker push thewifininja/taco:v0.1.0-rc.1
+docker pull ghcr.io/thewifininja/taco:v0.1.0
+docker tag ghcr.io/thewifininja/taco:v0.1.0 thewifininja/taco:v0.1.0
+docker push thewifininja/taco:v0.1.0
 ```
