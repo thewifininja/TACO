@@ -172,6 +172,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Added bulk Wi-Fi delivery review and opt-in email after a single-user key edit. | Verified staged mail in Chrome and mocked SMTP, including stale approvals, revision deduplication, and waiting for both tracked profiles. No test email was sent to a live address. |
 | 2026-12-06 | Added the Microsoft Entra ID adapter and setup UI. | Mocked Graph imports cover pagination, throttling, group mapping, missing addresses, disabled accounts, and last-good-snapshot recovery. PostgreSQL imported, mapped, and issued keys for 125,000 synthetic users across ten groups in 18.12 seconds and previewed their delivery across ten synthetic controller profiles in 15.46 seconds. A live Entra tenant remains to be tested. |
 | 2026-12-06 | Consolidated Local Users and Remote Users commands into one Actions dropdown per list. | Verified menu placement, keyboard and pointer dismissal, selection counts, and email and deletion review through Chrome at 320, 768, 844, and 1440 pixels. The local web service serves the updated assets. |
+| 2026-12-08 | Removed the empty strip below short Local Users tables. | Verified the card ends at its border with zero or one user, and that long user details wrap at 768 and 1280 pixels in Chrome. |
 
 ## Workstation development
 
