@@ -40,6 +40,7 @@ urlpatterns = [
     path("infrastructure/placement/", infrastructure.placement_preview, name="placement_preview"),
     path("infrastructure/fortigate/new/", infrastructure.target_connection, name="fortigate_new"),
     path("infrastructure/fortigate/<uuid:pk>/connection/", infrastructure.target_connection, name="fortigate_connection"),
+    path("infrastructure/fortigate/<uuid:pk>/key-schedules/", infrastructure.target_key_schedules, name="fortigate_key_schedules"),
     path("infrastructure/fortigate/<uuid:pk>/profile/", infrastructure.target_profile, name="fortigate_profile"),
     path("infrastructure/fortigate/<uuid:pk>/placement/", infrastructure.placement_preview, name="fortigate_placement"),
     path("infrastructure/fortigate/<uuid:pk>/sync-preview/", infrastructure.sync_preview, name="fortigate_sync_preview"),

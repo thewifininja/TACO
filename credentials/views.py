@@ -149,7 +149,7 @@ def edit_remote_psk(request, pk):
                 remote_psk.save_constraints(
                     connection.pk, identity.external_id, request.user,
                     mode=None if data["client_limit_mode"] == "inherit" else data["client_limit_mode"],
-                    maximum=data["max_key_clients"], expected_revision=data["revision"],
+                    maximum=data["max_key_clients"], expected_revision=data["revision"], schedule=data["schedule"],
                 )
             except psk.PskError as error:
                 constraints_form.add_error(None, str(error))

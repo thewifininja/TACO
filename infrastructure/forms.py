@@ -7,6 +7,7 @@ from credentials.models import MAX_KEY_CLIENTS, KeyClientLimit
 from directory.models import LocalGroup, RemoteUserGroup
 from taco.schedule_forms import IntervalForm
 
+from .key_schedules import schedule_choices
 from .placement import ExistingGroup
 
 
@@ -92,7 +93,7 @@ class PlacementForm(forms.Form):
 POLICY_SETTINGS = (
     "vlan", "group_limit", "group_headroom", "max_profile_groups", "max_profile_keys",
     "approved_groups", "allow_create", "prefix", "client_limit_mode", "max_key_clients",
-    "auto_provision_local", "deliver_new_remote_keys",
+    "auto_provision_local", "deliver_new_remote_keys", "psk_schedule",
 )
 
 
@@ -119,6 +120,8 @@ class DeploymentPolicyForm(PlacementForm):
         label="Maximum concurrent clients", min_value=1, max_value=MAX_KEY_CLIENTS, required=False,
     )
 
+    psk_schedule = forms.ChoiceField(label="Wi-Fi access schedule", required=False)
+
     def __init__(self, *args, target, policy=None, **kwargs):
         self.target_context = [str(target.pk), target.origin, target.vdom, target.profile]
         initial = {"target_context": signing.dumps(self.target_context, salt="deployment-policy-target")}
@@ -129,6 +132,7 @@ class DeploymentPolicyForm(PlacementForm):
             )
             initial.update({**policy_values(policy), "name": policy.name, "user_group": selection, "priority": policy.priority})
         super().__init__(*args, initial=initial, **kwargs)
+        self.fields["psk_schedule"].choices = [("", "Always"), *schedule_choices([target], initial.get("psk_schedule"))]
         del self.fields["requested"]
         self.fields["approved_groups"].error_messages["invalid_choice"] = (
             "%(value)s is no longer available on the selected FortiGate profile. Review the current groups."
@@ -162,6 +166,8 @@ class DeploymentPolicyForm(PlacementForm):
         data = forms.Form.clean(self)
         if self.errors:
             return data
+        if self.add_prefix("psk_schedule") not in self.data:
+            data["psk_schedule"] = self.initial.get("psk_schedule", "")
         if self.add_prefix("client_limit_mode") not in self.data:
             data["client_limit_mode"] = self.initial.get("client_limit_mode", KeyClientLimit.DEFAULT)
             data["max_key_clients"] = self.initial.get("max_key_clients")

@@ -3,8 +3,9 @@ from dataclasses import replace
 
 from django.core import signing
 
+from .key_schedules import schedule_matches, set_entry_schedule, stored_names
 from .models import FortiGateKeyPlacement
-from .provisioning import ProvisioningCheckError, effective_constraints, profile_groups
+from .provisioning import ProvisioningCheckError, effective_constraints, effective_schedule, profile_groups
 
 
 SALT = "infrastructure.fortigate-key-management"
@@ -62,7 +63,7 @@ def proposals(target, policy, plan, credentials, inventory, operator):
             if existing.deployed_revision is None and change.action != "Update":
                 action = "replace"
                 change = replace(change, action="Replace", reason="The deployed revision is unknown. Apply the current stored key to establish it.")
-            elif existing.deployed_revision is not None and existing.deployed_revision != key.revision:
+            elif not change.schedule_changed and existing.deployed_revision is not None and existing.deployed_revision != key.revision:
                 action = "replace"
                 change = replace(
                     change, action="Replace",
@@ -83,6 +84,7 @@ def proposals(target, policy, plan, credentials, inventory, operator):
             "mode": mode, "maximum": maximum, "current": current,
             "deployed_revision": existing.deployed_revision if existing else None,
             "group_inventory": groups[change.group],
+            **({"schedule": effective_schedule(policy, key)} if change.schedule_changed else {}),
         }
         yield replace(
             change, managed=bool(existing), management_action=action,
@@ -112,6 +114,12 @@ def verify_limit_change(target, before, after, proposal):
         desired["maximum"] = proposal["maximum"]
     elif group in observed and entry in observed[group].get("key_client_limits", {}):
         desired["maximum"] = observed[group]["key_client_limits"][entry]["maximum"]
+    if "schedule" in proposal:
+        schedule = proposal["schedule"]
+        if group in observed and schedule_matches(observed[group], entry, schedule):
+            set_entry_schedule(expected[group], entry, stored_names(observed[group], entry))
+        else:
+            raise ProvisioningCheckError("FortiGate did not confirm the expected Wi-Fi schedule.")
     if expected != observed:
         raise ProvisioningCheckError("FortiGate read-back did not match the exact proposed change. Review the live inventory.")
 

@@ -7,6 +7,7 @@
     <a class="button secondary" href="{% url 'fortigate_profile' target.pk %}">MPSK profile</a>
     <a class="button secondary" href="{% url 'fortigate_placement' target.pk %}">Capacity planning</a>
     <a class="button secondary" href="{% url 'fortigate_sync_preview' target.pk %}">Preview PSK sync</a>
+    <a class="button secondary" href="{% url 'fortigate_key_schedules' target.pk %}">Wi-Fi key schedules</a>
   </div>
 </header>
 <section class="card table-card operator-list-card">
@@ -18,15 +19,15 @@
   </div>
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Saved deployment policies">
     <table>
-      <thead><tr><th scope="col">Policy</th><th scope="col">TACO user group</th><th scope="col">VLAN</th><th scope="col">Priority</th><th scope="col">Actions</th></tr></thead>
+      <thead><tr><th scope="col">Policy</th><th scope="col">TACO user group</th><th scope="col">VLAN</th><th scope="col">Priority</th><th scope="col">Wi-Fi schedule</th><th scope="col">Actions</th></tr></thead>
       <tbody>
       {% for saved_policy in policies %}
-        <tr><td>{{ saved_policy.name }}</td><td>{{ saved_policy.group_label }}</td><td>{{ saved_policy.vlan }}</td><td>{{ saved_policy.priority }}</td><td>
+        <tr><td>{{ saved_policy.name }}</td><td>{{ saved_policy.group_label }}</td><td>{{ saved_policy.vlan }}</td><td>{{ saved_policy.priority }}</td><td>{{ saved_policy.psk_schedule|default:"Always" }}</td><td>
           {% url 'deployment_policy_edit' target.pk saved_policy.pk as edit_url %}
           {% include "components/edit_link.html" with edit_label="Edit "|add:saved_policy.name %}
         </td></tr>
       {% empty %}
-        <tr><td colspan="5" class="muted">No policies saved for this profile.</td></tr>
+        <tr><td colspan="6" class="muted">No policies saved for this profile.</td></tr>
       {% endfor %}
       </tbody>
     </table>

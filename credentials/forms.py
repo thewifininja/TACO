@@ -133,12 +133,34 @@ class KeyConstraintsForm(forms.Form):
         label="Maximum concurrent clients", min_value=1, max_value=MAX_KEY_CLIENTS, required=False,
     )
 
+    schedule = forms.ChoiceField(label="Wi-Fi access schedule", required=False)
+
     def __init__(self, credential, *args, **kwargs):
+        from infrastructure.key_schedules import override_choices
+
+        self.saved_schedule = credential.psk_schedule
         super().__init__(*args, initial={
+            "schedule": "inherit" if credential.psk_schedule is None else (
+                f"schedule:{credential.psk_schedule}" if credential.psk_schedule else "always"
+            ),
             "revision": credential.constraints_revision,
             "client_limit_mode": credential.client_limit_mode or "inherit",
             "max_key_clients": credential.max_key_clients,
         }, **kwargs)
+        self.fields["schedule"].choices = [
+            ("inherit", "Inherit deployment policy"), ("always", "Always"),
+            *((f"schedule:{name}", label) for name, label in override_choices(credential.psk_schedule)),
+        ]
+
+    def clean_schedule(self):
+        choice = self.cleaned_data["schedule"]
+        if not choice:
+            return self.saved_schedule
+        if choice == "inherit":
+            return None
+        if choice == "always":
+            return ""
+        return choice.removeprefix("schedule:")
 
     def clean(self):
         data = super().clean()

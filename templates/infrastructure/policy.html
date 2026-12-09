@@ -33,6 +33,8 @@
         {% include "infrastructure/policy_field.html" with field=form.max_key_clients %}
       </div>
     </div>
+    {% include "infrastructure/policy_field.html" with field=form.psk_schedule %}
+    <p><a class="button secondary row-action" href="{% url 'fortigate_key_schedules' target.pk %}" target="_blank" rel="noopener">Scan schedules ↗</a></p>
   </fieldset>
 
   <fieldset class="policy-fields policy-provisioning">

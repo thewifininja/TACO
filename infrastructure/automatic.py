@@ -15,13 +15,13 @@ from credentials.models import LocalPsk, RemotePsk
 from directory.membership import application_is_current
 from directory.models import DirectoryConnection, LocalIdentity, RemoteUserGroup, SyncRun
 
-from . import fortigate, ownership, remote_apply, remote_removal, removal_guard
+from . import fortigate, key_schedules, ownership, remote_apply, remote_removal, removal_guard
 from .eligibility import evaluate_policies
 from .models import FortiGate, FortiGateKeyPlacement, FortiGateKeyRemoval, FortiGateKeyReplacement, FortiGatePreviewSchedule
 from .policy_preview import preview_profile
 from .preview_events import automatic_schedules
 from .profile import fortigate_access, policies_for, profile_request
-from .provisioning import ProvisioningCheckError, effective_constraints, profile_groups
+from .provisioning import ProvisioningCheckError, effective_constraints, effective_schedule, profile_groups
 
 
 logger = logging.getLogger(__name__)
@@ -81,7 +81,8 @@ def writable_changes(target, policies, rows, inventory, *, remote_changes, manag
             if allow_add and change.action == "Add" and placement is None:
                 groups[(policy.pk, change.group, change.create_group)].append((credential, change.entry))
             elif (
-                change.action in {"No change", "Update"} and placement and placement.policy_id == policy.pk
+                change.action in {"No change", "Update"} and not change.schedule_changed
+                and placement and placement.policy_id == policy.pk
                 and placement.deployed_revision is not None and placement.vlan == policy.vlan
                 and (placement.group, placement.entry) == (change.group, change.entry)
             ):
@@ -115,11 +116,18 @@ def add_batch(target, policy, group, create, entries, inventory):
     cipher = AESGCM(psk.load_key())
     keys = []
     limits = {}
+    schedules = {}
     for credential, entry in entries:
         key = secrets[credential.pk]
         decrypt = remote_psk.decrypt if remote else psk.decrypt_local
         limits[credential.pk] = list(effective_constraints(policy, key)[:2])
-        keys.append((entry, decrypt(key, cipher=cipher), *limits[credential.pk]))
+        item = (entry, decrypt(key, cipher=cipher), *limits[credential.pk])
+        schedule = effective_schedule(policy, key)
+        if schedule:
+            schedules[credential.pk] = schedule
+            item += (schedule,)
+        keys.append(item)
+    key_schedules.require_live_names(target, schedules.values())
     before = {item["name"]: item for item in profile_groups(target, inventory)}
     with fortigate_access(target) as (token, ca_path):
         args = (target.origin, target.vdom, token, ca_path, target.profile, group)
@@ -136,7 +144,7 @@ def add_batch(target, policy, group, create, entries, inventory):
         raise ProvisioningCheckError("FortiGate reported an unexpected change to another group.")
     remote_apply.verify_group(confirmed, target.profile, {
         "group": group, "vlan": policy.vlan, "existing": before.get(group),
-        "entries": {credential.pk: entry for credential, entry in entries}, "client_limits": limits,
+        "entries": {credential.pk: entry for credential, entry in entries}, "client_limits": limits, "schedules": schedules,
     })
     placements = FortiGateKeyPlacement.objects.bulk_create([
         FortiGateKeyPlacement(

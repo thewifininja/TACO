@@ -63,6 +63,10 @@ Wi-Fi delivery runs in the SMTP worker. A queued job stores the recipient, place
 
 The remote issuance pilot below defines credential scope. Confirm secure handoff and removal timing before enabling automatic delivery or revocation. Validate FortiGate capabilities, API write boundaries, ownership, and revocation behavior in a lab before enabling infrastructure writes. Keep deployment mappings separate from credential issuance so changing a destination can reuse an existing credential.
 
+### Wi-Fi key schedules
+
+Each FortiGate connection keeps its last complete schedule scan, scoped to its management origin and VDOM. Deployment policies select a schedule name or implicit Always. A credential can inherit that default, choose Always, or name a different schedule. The preview resolves the effective schedule against each target’s inventory, and provisioning checks the live schedule catalog and confirms assignment in the key read-back. Existing-key schedule changes require a signed preview and explicit approval.
+
 ### Scheduled FortiGate previews
 
 The worker claims due schedules backed by PostgreSQL. Each schedule belongs to a FortiGate connection, management address, VDOM, and selected MPSK profile. A row lock advances the next run atomically with creating a run record. A uniqueness constraint prevents overlapping claims for the same schedule. Timed-out runs are marked failed, and their workers can no longer publish.

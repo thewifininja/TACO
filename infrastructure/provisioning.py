@@ -20,6 +20,7 @@ class KeyAddition:
     client_limit_mode: str = KeyClientLimit.DEFAULT
     max_key_clients: int | None = None
     constraints_override: bool = False
+    psk_schedule: str = ""
 
     @property
     def client_limit_label(self):
@@ -36,6 +37,12 @@ def effective_constraints(policy, credential):
     override = credential is not None and credential.client_limit_mode is not None
     source = credential if override else policy
     return source.client_limit_mode, source.max_key_clients, override
+
+
+def effective_schedule(policy, credential):
+    if credential is not None and credential.psk_schedule is not None:
+        return credential.psk_schedule
+    return policy.psk_schedule
 
 
 def key_entry_name(target_id, identity_id, username):
@@ -81,6 +88,9 @@ def placements_for_policy(groups, policy, requested):
 
 
 def plan_key_addition(target, policy, person, inventory, *, credential=None):
+    schedule = effective_schedule(policy, credential)
+    if schedule and schedule not in target.schedule_inventory:
+        raise ProvisioningCheckError(f'FortiGate schedule "{schedule}" is unavailable. Scan schedules or change the policy or key override.')
     groups = profile_groups(target, inventory)
     entry, legacy_name, suffix = key_identity(target, person)
     existing_names = {name.casefold() for group in groups for name in group["key_names"]}
@@ -97,5 +107,5 @@ def plan_key_addition(target, policy, person, inventory, *, credential=None):
     return KeyAddition(
         group=selected.name, entry=entry, vlan=policy.vlan, create_group=selected.create,
         client_limit_mode=mode, max_key_clients=maximum,
-        constraints_override=override,
+        constraints_override=override, psk_schedule=schedule,
     )

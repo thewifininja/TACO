@@ -30,6 +30,7 @@ class LocalPsk(models.Model):
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(MAX_KEY_CLIENTS)],
     )
     constraints_revision = models.PositiveIntegerField(default=0)
+    psk_schedule = models.CharField(max_length=35, null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -56,7 +57,7 @@ class PskEvent(models.Model):
         MANUAL = "manual", "Entered manually"
         REVEALED = "revealed", "Revealed"
         RESET = "reset", "Reset"
-        CONSTRAINT = "constraint", "Client limit updated"
+        CONSTRAINT = "constraint", "Key constraints updated"
 
     credential = models.ForeignKey(LocalPsk, on_delete=models.PROTECT, related_name="events")
     operator = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
@@ -77,6 +78,7 @@ class RemotePsk(models.Model):
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(MAX_KEY_CLIENTS)],
     )
     constraints_revision = models.PositiveIntegerField(default=0)
+    psk_schedule = models.CharField(max_length=35, null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -111,7 +113,7 @@ class RemotePskChange(models.Model):
         (PskEvent.Action.GENERATED, "Generated"),
         (PskEvent.Action.RESET, "Reset"),
         (PskEvent.Action.MANUAL, "Entered manually"),
-        (PskEvent.Action.CONSTRAINT, "Client limit updated"),
+        (PskEvent.Action.CONSTRAINT, "Key constraints updated"),
     ])
     occurred_at = models.DateTimeField(auto_now_add=True)
 

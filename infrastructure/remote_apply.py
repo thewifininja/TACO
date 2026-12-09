@@ -4,7 +4,8 @@ from django.views.decorators.debug import sensitive_variables
 from credentials import remote_psk
 from credentials.models import KeyClientLimit, RemotePsk
 
-from .provisioning import ProvisioningCheckError, effective_constraints, profile_groups
+from .key_schedules import schedule_matches, stored_names
+from .provisioning import ProvisioningCheckError, effective_constraints, effective_schedule, profile_groups
 
 
 SALT = "infrastructure.remote-psk-group"
@@ -43,6 +44,7 @@ def approval_data(target, policy, plan, operator, inventory, *, profile_plan=Fal
         "entries": entries,
         "revisions": {name: [key.revision, key.constraints_revision] for name, key in credentials.items()},
         "client_limits": {name: list(effective_constraints(policy, key)[:2]) for name, key in credentials.items()},
+        "schedules": {name: schedule for name, key in credentials.items() if (schedule := effective_schedule(policy, key))},
         **({"profile_plan": True} if profile_plan else {}),
     }
 
@@ -61,10 +63,11 @@ def unpack(token, target_id, operator):
 def key_payload(connection, approval):
     keys = []
     for credential in RemotePsk.objects.filter(connection=connection, external_id__in=approval["entries"]).order_by("pk"):
-        keys.append((
-            approval["entries"][credential.external_id], remote_psk.decrypt(credential),
-            *approval["client_limits"][credential.external_id],
-        ))
+        external_id = credential.external_id
+        key = (approval["entries"][external_id], remote_psk.decrypt(credential), *approval["client_limits"][external_id])
+        if external_id in approval["schedules"]:
+            key += (approval["schedules"][external_id],)
+        keys.append(key)
     return keys
 
 
@@ -80,8 +83,14 @@ def verify_group(inventory, profile, approval):
         raise ProvisioningCheckError("FortiGate reported a change to an existing key. Review live inventory.")
     if groups[0].get("key_revisions", {}) != previous.get("key_revisions", {}):
         raise ProvisioningCheckError("FortiGate reported a change to an existing key revision.")
+    updated_group = groups[0]
+    if any(stored_names(updated_group, name) != stored_names(previous, name) for name in previous.get("key_names", ())):
+        raise ProvisioningCheckError("FortiGate reported a change to an existing key schedule.")
     for external_id, entry in approval["entries"].items():
         mode, maximum = approval["client_limits"][external_id]
         actual = limits.get(entry, {})
         if actual.get("mode") != mode or (mode == KeyClientLimit.SPECIFIED and actual.get("maximum") != maximum):
             raise ProvisioningCheckError("FortiGate did not confirm the client limit on every key. Review live inventory.")
+        schedule = approval.get("schedules", {}).get(external_id)
+        if not schedule_matches(updated_group, entry, schedule):
+            raise ProvisioningCheckError("FortiGate did not confirm the expected schedule on every key.")

@@ -19,6 +19,8 @@ class FortiGate(models.Model):
     skip_certificate_validation = models.BooleanField(default=False)
     inventory = models.JSONField(default=dict, editable=False)
     scanned_at = models.DateTimeField(null=True, editable=False)
+    schedule_inventory = models.JSONField(default=dict, editable=False)
+    schedules_scanned_at = models.DateTimeField(null=True, editable=False)
     profile = models.CharField(max_length=100, blank=True, editable=False)
 
     class Meta:
@@ -55,6 +57,7 @@ class DeploymentPolicy(models.Model):
     max_key_clients = models.PositiveIntegerField(
         null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(MAX_KEY_CLIENTS)],
     )
+    psk_schedule = models.CharField(max_length=35, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

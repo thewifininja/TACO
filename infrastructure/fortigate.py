@@ -74,6 +74,18 @@ def summarize_profiles(payload, *, include_key_names=False):
                                 "maximum": maximum if type(maximum) is int and 1 <= maximum <= 65535 else None,
                             }
                         entry["key_client_limits"] = limits
+                        schedules = {}
+                        for key in keys:
+                            references = key.get("mpsk-schedules", [])
+                            if not isinstance(references, list):
+                                raise ValueError
+                            if references:
+                                values = [reference["name"] for reference in references]
+                                if not all(isinstance(value, str) and value for value in values):
+                                    raise ValueError
+                                schedules[key["name"]] = sorted(set(values))
+                        if schedules:
+                            entry["key_schedules"] = schedules
                         revisions = {}
                         for key in keys:
                             comment = key.get("comment")
@@ -147,6 +159,42 @@ def discover(origin, vdom, token, ca_file=None, *, skip_certificate_validation=F
     )
 
 
+def valid_schedule_name(name):
+    return isinstance(name, str) and bool(re.fullmatch(r'[ -~]{1,35}', name)) and not any(
+        char in name for char in ('"', "\\", "$", "`", "?", "#")
+    )
+
+
+def discover_schedules(origin, vdom, token, ca_file=None, *, skip_certificate_validation=False):
+    schedules = {}
+    for resource, label in (("recurring", "Recurring"), ("onetime", "One-time"), ("group", "Schedule group")):
+        payload = request_mpsk_json(
+            origin, vdom, token, ca_file, f"/api/v2/cmdb/firewall.schedule/{resource}",
+            skip_certificate_validation=skip_certificate_validation,
+        )
+        rows = payload.get("results") if isinstance(payload, dict) else None
+        if (
+            not isinstance(rows, list) or payload.get("status") != "success" or payload.get("limit_reached")
+            or (type(payload.get("matched_count")) is int and payload["matched_count"] > len(rows))
+        ):
+            raise DiscoveryError(f"FortiGate returned an incomplete {label.lower()} schedule list.")
+        for row in rows:
+            name = row.get("name") if isinstance(row, dict) else None
+            if not isinstance(name, str) or not name:
+                raise DiscoveryError("FortiGate returned an invalid schedule name.")
+            if valid_schedule_name(name) and name != "always":
+                schedules[name] = label
+    return schedules
+
+
+def schedule_commands(schedule):
+    if schedule == "":
+        return ["unset mpsk-schedules"]
+    if not valid_schedule_name(schedule):
+        raise DiscoveryError("This schedule name cannot be used in a targeted FortiOS script.")
+    return [f'set mpsk-schedules "{schedule}"']
+
+
 def create_profile(origin, vdom, token, name, ca_file=None, *, skip_certificate_validation=False):
     options = {"skip_certificate_validation": skip_certificate_validation}
     inventory = discover(origin, vdom, token, ca_file, **options)
@@ -162,9 +210,11 @@ def create_profile(origin, vdom, token, name, ca_file=None, *, skip_certificate_
 
 @sensitive_variables("token", "passphrase", "payload", "key")
 def create_group_with_key(origin, vdom, token, ca_file, profile, addition, passphrase, *, skip_certificate_validation=False):
+    key = (addition.entry, passphrase, addition.client_limit_mode, addition.max_key_clients)
+    if addition.psk_schedule:
+        key += (addition.psk_schedule,)
     return create_group_with_keys(
-        origin, vdom, token, ca_file, profile, addition.group, addition.vlan,
-        [(addition.entry, passphrase, addition.client_limit_mode, addition.max_key_clients)],
+        origin, vdom, token, ca_file, profile, addition.group, addition.vlan, [key],
         skip_certificate_validation=skip_certificate_validation,
     )
 
@@ -173,8 +223,12 @@ def create_group_with_key(origin, vdom, token, ca_file, profile, addition, passp
 def create_group_with_keys(origin, vdom, token, ca_file, profile, group, vlan, keys, *, skip_certificate_validation=False):
     path = f"{MPSK_PROFILES_PATH}/{quote(profile, safe='')}/mpsk-group"
     key_data = []
-    for entry, passphrase, limit_mode, max_clients in keys:
+    for entry, passphrase, limit_mode, max_clients, *schedules in keys:
         key = {"name": entry, "passphrase": passphrase, "key-type": "wpa2-personal"}
+        if schedules:
+            if not valid_schedule_name(schedules[0]):
+                raise DiscoveryError("The selected Wi-Fi key schedule is invalid.")
+            key["mpsk-schedules"] = [{"name": schedules[0]}]
         if limit_mode != "default":
             key["concurrent-client-limit-type"] = limit_mode
         if max_clients is not None:
@@ -238,9 +292,12 @@ def upload_config_script(origin, vdom, token, ca_file, commands, *, skip_certifi
 
 @sensitive_variables("token")
 def update_key_client_limit(origin, vdom, token, ca_file, profile, group, entry, mode, maximum,
-                            *, skip_certificate_validation=False):
+                            *, skip_certificate_validation=False, schedule=None):
+    commands = key_edit_commands(profile, group, entry, mode, maximum)
+    if schedule is not None:
+        commands.extend(schedule_commands(schedule))
     upload_key_script(
-        origin, vdom, token, ca_file, key_edit_commands(profile, group, entry, mode, maximum),
+        origin, vdom, token, ca_file, commands,
         skip_certificate_validation=skip_certificate_validation,
     )
 
@@ -254,10 +311,12 @@ def script_passphrase(passphrase):
 
 @sensitive_variables("token", "passphrase", "commands")
 def add_key_to_group(origin, vdom, token, ca_file, profile, group, entry, passphrase, mode, maximum,
-                     *, skip_certificate_validation=False):
+                     schedule=None, *, skip_certificate_validation=False):
     passphrase = script_passphrase(passphrase)
     commands = key_edit_commands(profile, group, entry, mode, maximum)
     commands.extend(["set key-type wpa2-personal", f'set passphrase "{passphrase}"'])
+    if schedule:
+        commands.extend(schedule_commands(schedule))
     upload_key_script(
         origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation,
     )
@@ -266,12 +325,15 @@ def add_key_to_group(origin, vdom, token, ca_file, profile, group, entry, passph
 @sensitive_variables("token", "keys", "passphrase", "commands")
 def add_keys_to_group(origin, vdom, token, ca_file, profile, group, keys, *, skip_certificate_validation=False):
     commands = []
-    for entry, passphrase, mode, maximum in keys:
+    for entry, passphrase, mode, maximum, *schedules in keys:
         edit = key_edit_commands(profile, group, entry, mode, maximum)
         if not commands:
             commands.extend(edit[:5])
         commands.extend(edit[5:])
-        commands.extend(["set key-type wpa2-personal", f'set passphrase "{script_passphrase(passphrase)}"', "next"])
+        commands.extend(["set key-type wpa2-personal", f'set passphrase "{script_passphrase(passphrase)}"'])
+        if schedules:
+            commands.extend(schedule_commands(schedules[0]))
+        commands.append("next")
     commands.extend(["end", "next", "end", "next", "end", ""])
     upload_config_script(origin, vdom, token, ca_file, commands, skip_certificate_validation=skip_certificate_validation)
 

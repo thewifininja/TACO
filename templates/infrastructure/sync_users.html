@@ -6,6 +6,7 @@
     <div><dt>MPSK group</dt><dd>{{ addition.group }}</dd></div>
     <div><dt>VLAN</dt><dd>{{ addition.vlan }}</dd></div>
     <div><dt>Key entry</dt><dd>{{ addition.entry }}</dd></div>
+    <div><dt>Wi-Fi schedule</dt><dd>{{ addition.psk_schedule|default:"Always" }}</dd></div>
     <div><dt>Per-key client limit</dt><dd>{{ addition.client_limit_label }} · {% if addition.constraints_override %}Key override{% else %}Deployment policy{% endif %}</dd></div>
   </dl>
   {% if approval %}

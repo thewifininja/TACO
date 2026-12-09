@@ -15,6 +15,7 @@ from .models import LocalPsk, PskEvent, RemotePsk
 
 
 NONCE_SIZE = 12
+KEEP_SCHEDULE = object()
 COMMON_WORDS = tuple(Path(__file__).with_name("common_words.txt").read_text(encoding="ascii").split())
 
 
@@ -121,18 +122,21 @@ def decrypt_local(credential, *, cipher=None):
 
 
 @transaction.atomic
-def save_constraints(identity_id, operator, *, mode, maximum, expected_revision):
+def save_constraints(identity_id, operator, *, mode, maximum, expected_revision, schedule=KEEP_SCHEDULE):
     LocalIdentity.objects.select_for_update().get(pk=identity_id)
     credential = LocalPsk.objects.defer("ciphertext").filter(identity_id=identity_id).first()
     if credential is None:
         raise PskError("Set a PSK for this user first.")
     if credential.constraints_revision != expected_revision:
         raise PskError("The key constraints have changed. Reload this page before trying again.")
-    if (mode, maximum) == (credential.client_limit_mode, credential.max_key_clients):
+    if schedule is KEEP_SCHEDULE:
+        schedule = credential.psk_schedule
+    if (mode, maximum, schedule) == (credential.client_limit_mode, credential.max_key_clients, credential.psk_schedule):
         return
     credential.client_limit_mode = mode
     credential.max_key_clients = maximum
+    credential.psk_schedule = schedule
     credential.constraints_revision += 1
-    credential.save(update_fields=["client_limit_mode", "max_key_clients", "constraints_revision"])
+    credential.save(update_fields=["client_limit_mode", "max_key_clients", "constraints_revision", "psk_schedule"])
     PskEvent.objects.create(credential=credential, operator=operator, action=PskEvent.Action.CONSTRAINT)
     queue_local_user(identity_id)

@@ -4,9 +4,10 @@ from dataclasses import dataclass
 from credentials.models import KeyClientLimit, LocalPsk, RemotePsk
 
 from .eligibility import Person
+from .key_schedules import schedule_matches, stored_names
 from .models import DeploymentPolicy
 from .provisioning import (
-    describe_client_limit, effective_constraints, key_identity, placements_for_policy, profile_groups,
+    describe_client_limit, effective_constraints, effective_schedule, key_identity, placements_for_policy, profile_groups,
 )
 
 
@@ -24,10 +25,12 @@ class PolicyChange:
     management_action: str = ""
     management_approval: str = ""
     policy: DeploymentPolicy | None = None
+    psk_schedule: str = ""
+    schedule_changed: bool = False
 
 
 def policy_credentials(policy):
-    fields = ["client_limit_mode", "max_key_clients"]
+    fields = ["client_limit_mode", "max_key_clients", "psk_schedule"]
     if policy.local_group_id:
         keys = LocalPsk.objects.filter(identity__groups=policy.local_group_id).only("identity_id", "revision", "constraints_revision", *fields)
         return {key.identity_id: key for key in keys}
@@ -68,14 +71,23 @@ def preview_policy(target, policy, eligibility, credentials, inventory, *, place
         elif person.local_id is not None and credential is None:
             changes[person.key_reference] = PolicyChange(person, "Blocked", "The user needs a Wi-Fi key.")
         else:
+            schedule = effective_schedule(policy, credential)
+            if schedule and schedule not in target.schedule_inventory:
+                changes[person.key_reference] = PolicyChange(
+                    person, "Blocked", f'FortiGate schedule "{schedule}" is unavailable. Scan schedules or change the override.',
+                    psk_schedule=schedule,
+                )
+                continue
             entry, legacy, suffix = key_identity(target, person)
             mode, maximum, override = effective_constraints(policy, credential)
             label = describe_client_limit(mode, maximum)
             candidates = by_name.get(legacy, []) + by_suffix[suffix]
             if candidates:
-                changes[person.key_reference] = review_existing(person, candidates, policy.vlan, mode, maximum, label, override)
+                changes[person.key_reference] = review_existing(
+                    person, candidates, policy.vlan, mode, maximum, label, override, schedule,
+                )
             else:
-                pending.append((person, entry, label, override))
+                pending.append((person, entry, label, override, schedule))
 
     # Allocate the batch in one pass so all users share the same available capacity.
     pending.sort(key=lambda item: item[0].key_reference)
@@ -83,14 +95,16 @@ def preview_policy(target, policy, eligibility, credentials, inventory, *, place
         groups if placement_groups is None else placement_groups, policy, requested=len(pending),
     )
     slots = (group for group in placement.groups for _ in range(group.add))
-    for (person, entry, label, override), group in zip(pending, slots):
+    for (person, entry, label, override, schedule), group in zip(pending, slots):
         reason = "Create this MPSK group and add the key." if group.create else "Add to an approved existing group."
-        changes[person.key_reference] = PolicyChange(person, "Add", reason, group.name, entry, label, override, create_group=group.create)
-    for person, entry, label, override in pending:
+        changes[person.key_reference] = PolicyChange(
+            person, "Add", reason, group.name, entry, label, override, create_group=group.create, psk_schedule=schedule or "Always",
+        )
+    for person, entry, label, override, schedule in pending:
         if person.key_reference not in changes:
             changes[person.key_reference] = PolicyChange(
                 person, "Blocked", "No available slot within the policy’s VLAN and capacity limits.",
-                entry=entry, client_limit=label, override=override,
+                entry=entry, client_limit=label, override=override, psk_schedule=schedule or "Always",
             )
     return [changes[row.person.key_reference] for row in eligibility if policy in row.matches]
 
@@ -116,18 +130,26 @@ def preview_profile(target, policies, eligibility, inventory):
         yield policy, plan, credentials
 
 
-def review_existing(person, matches, vlan, mode, maximum, label, override):
+def review_existing(person, matches, vlan, mode, maximum, label, override, schedule):
     if len(matches) != 1:
         return PolicyChange(person, "Blocked", "Several FortiGate entries match this user.")
     group, entry = matches[0]
     actual = group.get("key_client_limits", {}).get(entry, {})
+    current_schedules = stored_names(group, entry)
+    schedule_changed = not schedule_matches(group, entry, schedule)
     if group["vlan"] != vlan:
         action, reason = "Blocked", "The matching entry is on a different VLAN."
     elif not actual.get("mode") or (actual["mode"] == KeyClientLimit.SPECIFIED and actual.get("maximum") is None):
         action, reason = "Blocked", "FortiGate did not report the current client limit."
+    elif schedule_changed:
+        current = ", ".join(current_schedules) or "Always"
+        action, reason = "Update", f"Current Wi-Fi schedule is {current}. Review the change to {schedule or 'Always'}."
     elif actual["mode"] != mode or (mode == KeyClientLimit.SPECIFIED and actual["maximum"] != maximum):
         current = describe_client_limit(actual["mode"], actual.get("maximum"))
         action, reason = "Update", f"Current limit is {current}. Confirm ownership before changing this entry."
     else:
         action, reason = "No change", "The matching entry’s VLAN and client limit already match."
-    return PolicyChange(person, action, reason, group["name"], entry, label, override)
+    return PolicyChange(
+        person, action, reason, group["name"], entry, label, override,
+        psk_schedule=schedule or "Always", schedule_changed=schedule_changed,
+    )

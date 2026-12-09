@@ -174,6 +174,7 @@ The dashboard, Activity, separate local and remote key permissions, directory sc
 | 2026-12-06 | Consolidated Local Users and Remote Users commands into one Actions dropdown per list. | Verified menu placement, keyboard and pointer dismissal, selection counts, and email and deletion review through Chrome at 320, 768, 844, and 1440 pixels. The local web service serves the updated assets. |
 | 2026-12-08 | Removed the empty strip below short Local Users tables. | Verified the card ends at its border with zero or one user, and that long user details wrap at 768 and 1280 pixels in Chrome. |
 | 2026-12-08 | Kept saved remote keys available after directory sync failures. | Reveal uses the last successful snapshot for enabled sources and active, managed users. Editing and resets retain the current-sync check. Verified masked and audited reveal, scoped permissions, and suspension and disabled-source restrictions. |
+| 2026-12-08 | Added FortiGate schedule discovery and Wi-Fi key schedule settings. | Verified the live FortiGate schema and imported three selectable schedules into each configured target. Tested approval, stale schedule rejection, override precedence, and assignment read-back with simulated FortiGate writes. Both local services are active with the additive migrations applied. |
 
 ## Workstation development
 

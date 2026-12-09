@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Wi-Fi key schedules · TACO{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <div><h1>Wi-Fi key schedules</h1><p class="muted">{{ target.name }} · VDOM {{ target.vdom }}</p></div>
+  <div class="actions">
+    <a class="button secondary" href="{% url 'fortigate_profile' target.pk %}">MPSK profile</a>
+    {% if target.profile %}<a class="button secondary" href="{% url 'fortigate_policies' target.pk %}">Deployment policies</a>{% endif %}
+  </div>
+</header>
+<section class="card editor stack">
+  <h2>FortiGate schedules</h2>
+  <p class="muted">Create recurring schedules, one-time schedules, or schedule groups on the FortiGate. Refresh this list after adding or changing a schedule there.</p>
+  <form method="post">
+    {% csrf_token %}
+    <button class="button primary" type="submit">Scan FortiGate schedules</button>
+  </form>
+  {% if target.schedules_scanned_at %}
+  <p class="muted">Last successful scan {% include "components/local_time.html" with at=target.schedules_scanned_at %}</p>
+  <ul>{% for name, kind in target.schedule_inventory.items %}<li>{{ name }} · {{ kind }}</li>{% empty %}<li>No selectable schedules found.</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% load static %}
+<script src="{% static 'local-time.js' %}" defer></script>
+{% endblock %}

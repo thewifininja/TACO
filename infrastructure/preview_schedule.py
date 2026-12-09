@@ -71,6 +71,7 @@ def collect_result(target):
                 "user": change.person.name, "source": change.person.source, "action": action,
                 "policy": change.policy.name if change.policy else "", "group": change.group,
                 "entry": change.entry, "reason": change.reason, "client_limit": change.client_limit,
+                "psk_schedule": change.psk_schedule,
             }
             for action, change in proposed if action != "No change"
         ],

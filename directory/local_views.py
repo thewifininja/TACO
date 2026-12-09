@@ -167,7 +167,7 @@ def edit_user_psk(request, identity, action, *, legacy):
                     data = constraints_form.cleaned_data
                     psk.save_constraints(
                         identity.pk, request.user, mode=None if data["client_limit_mode"] == "inherit" else data["client_limit_mode"],
-                        maximum=data["max_key_clients"], expected_revision=data["revision"],
+                        maximum=data["max_key_clients"], expected_revision=data["revision"], schedule=data["schedule"],
                     )
                     messages.success(request, "Wi-Fi key constraints saved.")
                     return redirect(psk_editor_url(identity.pk, legacy=legacy))

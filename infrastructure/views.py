@@ -24,7 +24,7 @@ from directory.models import DirectoryConnection, LocalIdentity, RemoteUserGroup
 from taco.list_forms import OperatorListFilter
 from taco.views import require_operator
 
-from . import ownership, remote_apply, remote_removal, removal_alerts, removal_guard
+from . import key_schedules, ownership, remote_apply, remote_removal, removal_alerts, removal_guard
 from .eligibility import evaluate_policies
 from .fortigate import DiscoveryError, add_key_to_group, create_group_with_key, create_group_with_keys, remove_key_from_group, remove_keys_from_profile, replace_key_passphrase, update_key_client_limit
 from .forms import POLICY_SETTINGS, DeploymentPolicyForm, PlacementForm, PreviewScheduleForm, RemovalThresholdForm, policy_values
@@ -92,6 +92,8 @@ def target_connection(request, pk=None):
                 if {"origin", "vdom", "token", "ca_pem", "skip_certificate_validation"}.intersection(form.changed_data):
                     target.inventory = {}
                     target.scanned_at = None
+                    target.schedules_scanned_at = None
+                    target.schedule_inventory = {}
                     target.profile = ""
                 target.save()
                 if form.has_changed():
@@ -134,7 +136,12 @@ def target_profile(request, pk):
             try:
                 if action == "scan":
                     update_inventory(target)
-                    messages.success(request, "Profile scan complete.")
+                    try:
+                        key_schedules.scan(target)
+                    except DiscoveryError as exc:
+                        messages.warning(request, f"Profile scan complete. Schedule scan failed. {exc}")
+                    else:
+                        messages.success(request, "Profile and schedule scan complete.")
                     return redirect("fortigate_profile", pk=pk)
                 if action == "select":
                     name = request.POST.get("profile")
@@ -156,6 +163,28 @@ def target_profile(request, pk):
             except DiscoveryError as exc:
                 error = str(exc)
     return render(request, "infrastructure/profiles.html", {"target": target, "form": form, "error": error})
+
+
+@login_required
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def target_key_schedules(request, pk):
+    require_infrastructure_admin(request)
+    with transaction.atomic():
+        targets = FortiGate.objects.defer("encrypted_token", "inventory")
+        if request.method == "POST":
+            targets = targets.select_for_update()
+        target = get_object_or_404(targets, pk=pk)
+        if request.method == "POST":
+            try:
+                key_schedules.scan(target)
+            except DiscoveryError as exc:
+                messages.error(request, f"Schedule scan failed. {exc}")
+            else:
+                messages.success(request, "FortiGate schedules refreshed.")
+                record_activity(request.user, "FortiGate Wi-Fi schedules scanned", target.name, administrator_only=True)
+            return redirect("fortigate_key_schedules", pk=pk)
+    return render(request, "infrastructure/key_schedules.html", {"target": target})
 
 
 @login_required
@@ -322,6 +351,7 @@ def apply_group_addition(target_id, signed_plan, user, *, email_key=False):
     addition = plan_key_addition(target, row.winner, row.person, inventory, credential=credential)
     if not addition.create_group or approved != approval_plan(target, row, addition, credential, user):
         raise ProvisioningCheckError("The proposed addition changed. Check FortiGate again.")
+    key_schedules.require_live_names(target, [addition.psk_schedule])
     passphrase = psk.reveal(identity.pk, user)
     with fortigate_access(target) as (token, ca_path):
         create_group_with_key(
@@ -337,6 +367,8 @@ def apply_group_addition(target_id, signed_plan, user, *, email_key=False):
     ]
     if len(matching) != 1:
         raise ProvisioningCheckError("FortiGate accepted the change, but the group and key could not be confirmed. Check inventory before retrying.")
+    if not key_schedules.schedule_matches(matching[0], addition.entry, addition.psk_schedule):
+        raise ProvisioningCheckError("FortiGate did not confirm the expected Wi-Fi schedule. Review the entry on FortiGate.")
     if addition.client_limit_mode != KeyClientLimit.DEFAULT:
         actual = matching[0].get("key_client_limits", {}).get(addition.entry, {})
         if actual.get("mode") != addition.client_limit_mode or (
@@ -388,6 +420,7 @@ def apply_remote_group(target_id, signed_plan, operator):
     reviewed = list(ownership.proposals(target, policy, plan, credentials, inventory, operator))
     if remote_apply.approval_data(target, policy, reviewed, operator, inventory, profile_plan=profile_plan) != approved:
         raise ProvisioningCheckError("The remote proposal changed or was already applied. Preview the policy again.")
+    key_schedules.require_live_names(target, approved["schedules"].values())
     keys = remote_apply.key_payload(connection, approved)
     with fortigate_access(target) as (token, ca_path):
         options = {"skip_certificate_validation": target.skip_certificate_validation}
@@ -625,14 +658,18 @@ def manage_existing_key(target_id, signed_plan, operator):
         target, credential, approved["group"], approved["entry"], approved["vlan"], operator, remote=approved["remote"], policy=policy,
     )
     if approved["kind"] == "update":
+        schedule_update = {"schedule": approved["schedule"]} if "schedule" in approved else {}
+        key_schedules.require_live_names(target, schedule_update.values())
         with fortigate_access(target) as (token, ca_path):
             update_key_client_limit(
                 target.origin, target.vdom, token, ca_path, target.profile, placement.group, placement.entry,
                 approved["mode"], approved["maximum"], skip_certificate_validation=target.skip_certificate_validation,
+                **schedule_update,
             )
         ownership.verify_limit_change(target, inventory, profile_request(target, include_key_names=True), approved)
         placement.save(update_fields=["verified_at"])
-        record_activity(operator, "FortiGate client limit updated", target.name, detail=placement.entry, administrator_only=True)
+        activity = "FortiGate key schedule updated" if schedule_update else "FortiGate client limit updated"
+        record_activity(operator, activity, target.name, detail=placement.entry, administrator_only=True)
     elif approved["kind"] == "replace":
         if approved["remote"]:
             passphrase = remote_psk.decrypt(credential)
@@ -656,7 +693,7 @@ def manage_existing_key(target_id, signed_plan, operator):
     elif approved["kind"] == "adopt":
         record_activity(operator, "FortiGate key ownership confirmed", target.name, detail=placement.entry, administrator_only=True)
     queue_target(target)
-    return policy, approved["kind"]
+    return policy, "schedule" if approved["kind"] == "update" and "schedule" in approved else approved["kind"]
 
 
 @login_required
@@ -699,7 +736,7 @@ def sync_preview(request, pk):
             record_activity(request.user, "FortiGate key change attempt", target.name, administrator_only=True, status="failed")
         else:
             message = {
-                "update": "Client limit updated and verified.", "adopt": "FortiGate key ownership recorded.",
+                "update": "Client limit updated and verified.", "schedule": "Wi-Fi schedule updated and verified.", "adopt": "FortiGate key ownership recorded.",
                 "remove": "FortiGate key removed and verified.",
                 "replace": "FortiGate confirmed the new key revision.",
             }[action]

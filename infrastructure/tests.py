@@ -235,12 +235,18 @@ class FortiGateOnboardingTests(TestCase):
         inventory = {"profiles": [{"name": "Campus", "groups": [
             {"name": "Students", "vlan": 912, "key_count": 7},
         ]}]}
-        with patch("infrastructure.profile.discover", return_value=inventory) as discover_mock:
+        with (
+            patch("infrastructure.profile.discover", return_value=inventory) as discover_mock,
+            patch("infrastructure.key_schedules.read_schedules", return_value={"School hours": "Recurring"}),
+        ):
             self.assertRedirects(self.client.post(url, {"action": "scan"}), url)
             discover_mock.assert_called_once_with(
                 "https://192.0.2.1:8443", "school", "example-token", None, skip_certificate_validation=False,
             )
 
+        target.refresh_from_db()
+        self.assertEqual(target.schedule_inventory, {"School hours": "Recurring"})
+        self.assertIsNotNone(target.schedules_scanned_at)
         placement = reverse("fortigate_placement", args=[target.pk])
         policies = reverse("fortigate_policies", args=[target.pk])
         self.assertRedirects(self.client.post(url, {"action": "select", "profile": "Campus"}), policies)

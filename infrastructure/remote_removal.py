@@ -10,6 +10,7 @@ from directory.membership import application_is_current
 from directory.models import SyncRun
 
 from .eligibility import Person
+from .key_schedules import set_entry_schedule
 from .models import FortiGateKeyPlacement
 from .ownership import SALT, scope
 from .policy_preview import PolicyChange
@@ -92,6 +93,7 @@ def verify_removals(target, before, after, approvals, *, allow_pruned_empty_grou
         group["key_names"].remove(approved["entry"])
         group["key_count"] -= 1
         group.get("key_client_limits", {}).pop(approved["entry"], None)
+        set_entry_schedule(group, approved["entry"], [])
         revisions = group.get("key_revisions", {})
         revisions.pop(approved["entry"], None)
         if not revisions:

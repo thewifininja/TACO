@@ -11,7 +11,7 @@ from infrastructure.preview_events import queue_remote_keys
 
 from .forms import PskGenerationSettingsForm
 from .models import PskEvent, RemotePsk, RemotePskChange, RemotePskReveal
-from .psk import NONCE_SIZE, PskError, current_key_fingerprint, load_key
+from .psk import KEEP_SCHEDULE, NONCE_SIZE, PskError, current_key_fingerprint, load_key
 
 
 def latest_run(connection):
@@ -64,7 +64,7 @@ def save(connection_id, external_id, operator, plaintext, action, expected_revis
 
 
 @transaction.atomic
-def save_constraints(connection_id, external_id, operator, *, mode, maximum, expected_revision):
+def save_constraints(connection_id, external_id, operator, *, mode, maximum, expected_revision, schedule=KEEP_SCHEDULE):
     connection = DirectoryConnection.objects.select_for_update().get(pk=connection_id)
     if active_identity(connection, external_id) is None:
         raise PskError("Editing requires an active user in a current successful sync.")
@@ -73,11 +73,14 @@ def save_constraints(connection_id, external_id, operator, *, mode, maximum, exp
         raise PskError("Set a PSK for this user first.")
     if credential.constraints_revision != expected_revision:
         raise PskError("The key constraints have changed. Reload this page before trying again.")
-    if (mode, maximum) != (credential.client_limit_mode, credential.max_key_clients):
+    if schedule is KEEP_SCHEDULE:
+        schedule = credential.psk_schedule
+    if (mode, maximum, schedule) != (credential.client_limit_mode, credential.max_key_clients, credential.psk_schedule):
         credential.client_limit_mode = mode
         credential.max_key_clients = maximum
+        credential.psk_schedule = schedule
         credential.constraints_revision += 1
-        credential.save(update_fields=["client_limit_mode", "max_key_clients", "constraints_revision"])
+        credential.save(update_fields=["client_limit_mode", "max_key_clients", "constraints_revision", "psk_schedule"])
         RemotePskChange.objects.create(credential=credential, operator=operator, action=PskEvent.Action.CONSTRAINT)
         queue_remote_keys(connection_id, [external_id])
 

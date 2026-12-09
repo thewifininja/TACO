@@ -24,7 +24,7 @@
   </div>
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Saved preview results">
     <table>
-      <thead><tr><th scope="col">User</th><th scope="col">Result</th><th scope="col">MPSK group / entry</th><th scope="col">Client limit</th></tr></thead>
+      <thead><tr><th scope="col">User</th><th scope="col">Result</th><th scope="col">MPSK group / entry</th><th scope="col">Client limit</th><th scope="col">Wi-Fi schedule</th></tr></thead>
       <tbody>
         {% for change in page %}
         <tr>
@@ -32,9 +32,10 @@
           <td><strong>{{ change.action }}</strong><div class="muted">{{ change.reason }}</div></td>
           <td>{{ change.group|default:"—" }}{% if change.entry %}<div class="muted">{{ change.entry }}</div>{% endif %}{% if change.policy %}<div class="muted">{{ change.policy }}</div>{% endif %}</td>
           <td>{{ change.client_limit|default:"—" }}</td>
+          <td>{{ change.psk_schedule|default:"—" }}</td>
         </tr>
         {% empty %}
-        <tr><td colspan="4" class="muted">No changes were proposed.</td></tr>
+        <tr><td colspan="5" class="muted">No changes were proposed.</td></tr>
         {% endfor %}
       </tbody>
     </table>

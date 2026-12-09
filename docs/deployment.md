@@ -279,6 +279,14 @@ In **Infrastructure**, choose **Deployment policies** for a FortiGate. The list 
 
 Policies are bound to the original management address, VDOM, and profile. Issue keys for users, then review the policy's proposed placement before applying changes or enabling automated applies.
 
+### Limit when Wi-Fi keys can connect
+
+Create a recurring schedule, one-time schedule, or schedule group on the FortiGate in the VDOM used by the deployment. TACO reads these objects during profile discovery. To pick up a new or renamed schedule, open **Infrastructure → MPSK profile → Wi-Fi key schedules** and choose **Scan FortiGate schedules**. The policy editor also links to the scan page. A failed scan keeps the last successful list.
+
+In a deployment policy, choose **Wi-Fi access schedule**. **Always** is the default and leaves the key without a schedule on FortiGate. In a local or remote user’s Wi-Fi key editor, open **Client limit and schedule** to inherit the policy, choose **Always** explicitly, or select a different schedule. An override uses the selected schedule by name on every FortiGate and VDOM where the user is deployed. Create the corresponding schedule on each appliance that needs it.
+
+The FortiGate enforces the schedule on the key. TACO shows the effective selection in the sync preview. A missing schedule blocks the affected key, and TACO checks that the named schedule still exists before writing it. For a key already on the controller, use **Apply key settings** in the preview to approve a schedule change. New keys use the effective schedule when provisioned, including through existing opt-in automation. TACO verifies the assignment by reading the key back. [FortiOS MPSK schedule reference](https://docs.fortinet.com/document/fortigate/7.4.0/cli-reference/172620/config-wireless-controller-mpsk-profile)
+
 ### Preview policy matches
 
 Set a **Priority** on each policy. Lower numbers win among policies for the same profile, and equal top priorities produce a conflict for overlapping users. In **Infrastructure**, choose **Preview PSK sync** for the FortiGate. Use **Matched users** to see which policies each user matches, which one takes priority, and whether a key is available. A remote source with a failed or pending sync is flagged. This preview changes no credentials or FortiGate settings.
