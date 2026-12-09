@@ -6,6 +6,7 @@ from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
 from directory.models import DirectoryConnection, SyncRun
+from directory.sync import latest_success
 from infrastructure.preview_events import queue_remote_keys
 
 from .forms import PskGenerationSettingsForm
@@ -128,8 +129,11 @@ def issue_missing(connections, operator, *, queue=True):
 def reveal(pk, operator):
     credential = RemotePsk.objects.get(pk=pk)
     connection = DirectoryConnection.objects.select_for_update().get(pk=credential.connection_id)
-    if active_identity(connection, credential.external_id) is None:
-        raise PskError("Reveal requires an active user in a current successful sync.")
+    snapshot = latest_success(connection.source) if connection.enabled else None
+    if snapshot is None or not snapshot.identities.managed().filter(
+        external_id=credential.external_id, suspended=False,
+    ).exists():
+        raise PskError("Reveal requires an enabled source and an active user in its last successful sync.")
     plaintext = decrypt(credential)
     RemotePskReveal.objects.create(credential=credential, operator=operator)
     return plaintext

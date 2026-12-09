@@ -231,6 +231,28 @@ class DirectoryConnectionTests(TestCase):
                 self.client.force_login(self.admin)
                 run, _ = queue_sync(self.admin, staff.source)
                 SyncRun.objects.filter(pk=run.pk).update(status=SyncRun.Status.FAILED)
+                page = self.client.get(reverse("remote_users"))
+                self.assertContains(page, reveal)
+                self.assertContains(page, "Saved keys are available")
+                failed_sync_reveal = self.client.post(reveal)
+                self.assertEqual(failed_sync_reveal.json()["key"], ".".join(words))
+                self.assertIn("no-store", failed_sync_reveal.headers["Cache-Control"])
+                self.assertEqual(RemotePskReveal.objects.filter(credential=staff_key, operator=self.admin).count(), 2)
+                self.client.force_login(self.operator)
+                self.assertEqual(self.client.post(reveal).status_code, 403)
+                self.client.force_login(self.admin)
+
+                identity = latest_success(staff.source).identities.get(external_id="alex")
+                self.assertEqual(self.client.get(reverse("edit_remote_psk", args=[identity.pk])).status_code, 404)
+                self.assertEqual(self.client.get(reverse("reset_remote_psk", args=[identity.pk])).status_code, 404)
+                DirectoryConnection.objects.filter(pk=staff.pk).update(enabled=False)
+                self.assertNotContains(self.client.get(reverse("remote_users")), reveal)
+                self.assertEqual(self.client.post(reveal).status_code, 409)
+
+                DirectoryConnection.objects.filter(pk=staff.pk).update(enabled=True)
+                identity.suspended = True
+                identity.save(update_fields=["suspended"])
+                self.assertNotContains(self.client.get(reverse("remote_users")), reveal)
                 self.assertEqual(self.client.post(reveal).status_code, 409)
 
     def test_edit_remote_psk_reuses_generation_options_and_protects_replacements(self):

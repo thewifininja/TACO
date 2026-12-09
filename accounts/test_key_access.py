@@ -93,12 +93,16 @@ class ScopedKeyAccessTests(TestCase):
             self.assertNotEqual(credential.ciphertext, original.ciphertext)
             self.assertEqual(credential.constraints_revision, original.constraints_revision)
 
-    def test_unavailable_keys_cannot_be_reset(self):
-        KeyAccess.objects.filter(pk=self.access.pk).update(reset_local=True, reset_remote=True)
+    def test_saved_remote_keys_can_be_revealed_but_not_reset_after_failed_sync(self):
+        KeyAccess.objects.filter(pk=self.access.pk).update(reset_local=True, reset_remote=True, reveal_remote=True)
         self.client.force_login(self.operator)
         urls = self.key_urls()
         LocalIdentity.objects.filter(pk=self.local.pk).update(enabled=False)
         SyncRun.objects.create(source=self.source.source, status=SyncRun.Status.FAILED)
+        page = self.client.get(reverse("remote_users"))
+        self.assertContains(page, urls["reveal_remote"])
+        self.assertNotContains(page, urls["reset_remote"])
+        self.assertEqual(self.client.post(urls["reveal_remote"]).json()["key"], "fixture-remote-passphrase")
         for permission in ("reset_local", "reset_remote"):
             self.assertEqual(self.client.post(urls[permission], {"revision": 1, "confirm_replace": "on"}).status_code, 404)
         self.assertEqual(LocalPsk.objects.get().revision, 1)

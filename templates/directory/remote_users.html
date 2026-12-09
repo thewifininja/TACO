@@ -46,6 +46,7 @@
     </div>
   </div>
   {% if filters.errors %}<p class="notice" role="alert">Check the filters. {{ filters.errors }}</p>{% endif %}
+  {% if showing_saved_keys %}<p class="notice">Saved keys are available for users from the last successful sync. Changing their keys requires a successful sync.</p>{% endif %}
   <div class="table-scroll operator-list-scroll" tabindex="0" role="region" aria-label="Synced users">
     <table class="remote-users-table">
       <thead><tr>
@@ -75,15 +76,15 @@
           {% if show_keys %}
           <td>
             <div class="row-key-controls">
-            {% if identity.remote_key_id and identity.can_edit_key %}
-            {% if can_reveal_key %}
+            {% if identity.remote_key_id %}
+            {% if identity.can_reveal_key %}
             {% url 'reveal_remote_psk' identity.remote_key_id as reveal_url %}
             {% include "credentials/inline_psk.html" with field_id=identity.remote_key_id display_name=identity.display_name %}
             {% endif %}
-            {% if request.key_access.reset_remote %}
+            {% if identity.can_edit_key and request.key_access.reset_remote %}
             <a class="button secondary" href="{% url 'reset_remote_psk' identity.pk %}" aria-label="Reset key for {{ identity.display_name }}">Reset key</a>
             {% endif %}
-            {% elif identity.remote_key_id %}<span class="muted">Unavailable</span>
+            {% if not identity.can_reveal_key and not identity.can_edit_key %}<span class="muted">Unavailable</span>{% endif %}
             {% elif identity.can_edit_key %}<span class="muted">No key</span>
             {% else %}<span class="muted">—</span>
             {% endif %}

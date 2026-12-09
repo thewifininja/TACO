@@ -312,6 +312,8 @@ def remote_users(request):
     rows = [(identity, names[identity.run.source]) for identity in page]
     access = request.key_access
     show_keys = False
+    can_reveal_key = request.user.is_superuser or bool(access and access.reveal_remote)
+    showing_saved_keys = False
     generate_url = None
     key_sources = []
     if (request.user.is_superuser or (access and access.remote)) and not builtin:
@@ -330,14 +332,20 @@ def remote_users(request):
                     external_id__in=[identity.external_id for identity, _ in rows],
                 ).values_list("pk", "connection_id", "external_id")
             }
-            enabled_sources = [item.source for item in key_sources if item.enabled]
+            enabled_sources = {item.source for item in key_sources if item.enabled}
             latest_run_ids = set(
                 SyncRun.objects.filter(source__in=enabled_sources).order_by().values("source")
                 .annotate(latest=Max("pk")).values_list("latest", flat=True)
             )
             for identity, _ in rows:
-                identity.can_edit_key = identity.run_id in latest_run_ids and not identity.suspended
+                active = identity.run.source in enabled_sources and not identity.suspended
+                identity.can_edit_key = active and identity.run_id in latest_run_ids
+                identity.can_reveal_key = active and can_reveal_key
                 identity.remote_key_id = keys.get((identity.run.source, identity.external_id))
+            showing_saved_keys = any(
+                identity.remote_key_id and identity.can_reveal_key and not identity.can_edit_key
+                for identity, _ in rows
+            )
     if request.method == "POST":
         if request.POST.get("action") != "preview_regeneration":
             return render(request, "400.html", status=400)
@@ -355,7 +363,7 @@ def remote_users(request):
         return redirect("psk_regeneration_job", pk=job.pk)
     return render(request, "directory/remote_users.html", {
         **context, **table_context, "rows": rows, "page": page, "generate_url": generate_url, "show_keys": show_keys,
-        "can_reveal_key": request.user.is_superuser or bool(access and access.reveal_remote),
+        "can_reveal_key": can_reveal_key, "showing_saved_keys": showing_saved_keys,
     })
 
 
